@@ -1,0 +1,273 @@
+package dev.skitracker
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import dev.skitracker.core.AirtimeDetector
+import dev.skitracker.core.GpsFix
+import dev.skitracker.core.Jump
+import dev.skitracker.core.PressureSample
+import dev.skitracker.core.SessionCsv
+import dev.skitracker.core.SkiAnalyzer
+import java.io.BufferedWriter
+import java.io.File
+
+/**
+ * Foreground service that records GPS (1 Hz), barometer (averaged to 1 Hz) and the accelerometer
+ * (50 Hz, fed straight into the jump detector; only detected jumps are stored).
+ *
+ * Everything runs on one background HandlerThread, so the in-memory lists need no locking.
+ * Data is appended to CSV as it arrives, so a crash or kill loses at most a few seconds.
+ */
+class TrackingService : Service(), SensorEventListener, LocationListener {
+
+    private lateinit var thread: HandlerThread
+    private lateinit var handler: Handler
+    private var wakeLock: PowerManager.WakeLock? = null
+
+    private val gps = ArrayList<GpsFix>()
+    private val baro = ArrayList<PressureSample>()
+    private val jumps = ArrayList<Jump>()
+    private val airtime = AirtimeDetector()
+
+    private var gpsOut: BufferedWriter? = null
+    private var baroOut: BufferedWriter? = null
+    private var jumpsOut: BufferedWriter? = null
+
+    private var baroSum = 0.0
+    private var baroCount = 0
+    private var baroBucketStart = -1L
+
+    /** Wall-clock ms at boot; converts sensor/location elapsed-realtime stamps to epoch ms. */
+    private var bootWallMs = 0L
+    @Volatile private var recording = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        thread = HandlerThread("ski-recorder").also { it.start() }
+        handler = Handler(thread.looper)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP -> handler.post { stopRecording() }
+            else -> if (!recording) startRecording()
+        }
+        return START_NOT_STICKY
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startRecording() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            stopSelf()
+            return
+        }
+        recording = true
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+        ServiceCompat.startForeground(this, NOTIF_ID, notification("Starting…"), type)
+
+        wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiTracker:recording")
+            .also { it.acquire(12 * 60 * 60 * 1000L) }
+
+        val startMs = System.currentTimeMillis()
+        bootWallMs = startMs - SystemClock.elapsedRealtime()
+        val dir = SessionStore.newSessionDir(this, startMs)
+        gpsOut = writer(File(dir, SessionStore.GPS), SessionCsv.GPS_HEADER)
+        baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
+        jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
+
+        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        val pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
+        val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        pressure?.let { sm.registerListener(this, it, 200_000, handler) }
+        accel?.let { sm.registerListener(this, it, 20_000, handler) }
+
+        val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, thread.looper)
+
+        TrackingState.update {
+            LiveState(
+                recording = true, sessionId = dir.name, startMs = startMs,
+                hasBarometer = pressure != null, hasAccelerometer = accel != null,
+            )
+        }
+        handler.postDelayed(refresh, REFRESH_MS)
+    }
+
+    private fun stopRecording() {
+        if (!recording) {
+            stopSelf()
+            return
+        }
+        recording = false
+        handler.removeCallbacks(refresh)
+        (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(this)
+        (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
+        airtime.flush()?.let(::addJump)
+        flushBaroBucket()
+        listOf(gpsOut, baroOut, jumpsOut).forEach { runCatching { it?.close() } }
+        gpsOut = null; baroOut = null; jumpsOut = null
+
+        val summary = SkiAnalyzer.analyze(gps, baro, jumps)
+        TrackingState.update { it.copy(recording = false, summary = summary) }
+
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        if (recording) {
+            // Killed without a stop: close files so the session is still readable.
+            handler.post { stopRecording(); thread.quitSafely() }
+        } else {
+            thread.quitSafely()
+        }
+        super.onDestroy()
+    }
+
+    // ---- data in -------------------------------------------------------------------------
+
+    override fun onLocationChanged(location: Location) {
+        if (!recording) return
+        val fix = GpsFix(
+            tMs = bootWallMs + location.elapsedRealtimeNanos / 1_000_000,
+            lat = location.latitude,
+            lon = location.longitude,
+            altM = if (location.hasAltitude()) location.altitude else Double.NaN,
+            speedMps = if (location.hasSpeed()) location.speed.toDouble() else -1.0,
+            accuracyM = if (location.hasAccuracy()) location.accuracy.toDouble() else -1.0,
+            vAccuracyM = if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters.toDouble() else -1.0,
+        )
+        gps += fix
+        gpsOut?.apply { write(SessionCsv.gpsLine(fix)); newLine() }
+        TrackingState.update {
+            it.copy(gpsFixes = gps.size, lastAccuracyM = fix.accuracyM, currentSpeedMps = maxOf(fix.speedMps, 0.0))
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
+    override fun onProviderEnabled(provider: String) = Unit
+    override fun onProviderDisabled(provider: String) = Unit
+
+    override fun onSensorChanged(event: SensorEvent) {
+        if (!recording) return
+        val tMs = bootWallMs + event.timestamp / 1_000_000
+        when (event.sensor.type) {
+            Sensor.TYPE_ACCELEROMETER -> airtime.onSample(
+                tMs, event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
+            )?.let(::addJump)
+
+            Sensor.TYPE_PRESSURE -> {
+                if (baroBucketStart < 0) baroBucketStart = tMs
+                baroSum += event.values[0]
+                baroCount++
+                if (tMs - baroBucketStart >= 1000) flushBaroBucket()
+            }
+        }
+    }
+
+    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun flushBaroBucket() {
+        if (baroCount == 0) return
+        val p = PressureSample(baroBucketStart + 500, baroSum / baroCount)
+        baro += p
+        baroOut?.apply { write(SessionCsv.baroLine(p)); newLine() }
+        baroSum = 0.0; baroCount = 0; baroBucketStart = -1
+    }
+
+    private fun addJump(j: Jump) {
+        jumps += j
+        jumpsOut?.apply { write(SessionCsv.jumpLine(j)); newLine(); flush() }
+    }
+
+    // ---- live summary --------------------------------------------------------------------
+
+    private val refresh = object : Runnable {
+        override fun run() {
+            if (!recording) return
+            listOf(gpsOut, baroOut).forEach { runCatching { it?.flush() } }
+            val s = SkiAnalyzer.analyze(gps, baro, jumps)
+            val alt = s.track.lastOrNull()?.altM ?: Double.NaN
+            TrackingState.update { it.copy(summary = s, currentAltM = alt) }
+            val u = Units.fromPrefs(this@TrackingService)
+            val text = "${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text))
+            handler.postDelayed(this, REFRESH_MS)
+        }
+    }
+
+    private fun notification(text: String): Notification {
+        val nm = getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CHANNEL) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, "Recording", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val stop = PendingIntent.getService(
+            this, 1, Intent(this, TrackingService::class.java).setAction(ACTION_STOP),
+            PendingIntent.FLAG_IMMUTABLE,
+        )
+        return NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_ski)
+            .setContentTitle("Recording ski day")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .addAction(0, "Stop", stop)
+            .build()
+    }
+
+    private fun writer(f: File, header: String): BufferedWriter =
+        f.bufferedWriter().also { it.write(header); it.newLine() }
+
+    companion object {
+        private const val CHANNEL = "recording"
+        private const val NOTIF_ID = 1
+        private const val REFRESH_MS = 10_000L
+        const val ACTION_STOP = "dev.skitracker.STOP"
+
+        fun start(ctx: Context) =
+            ContextCompat.startForegroundService(ctx, Intent(ctx, TrackingService::class.java))
+
+        fun stop(ctx: Context) =
+            ctx.startService(Intent(ctx, TrackingService::class.java).setAction(ACTION_STOP))
+    }
+}

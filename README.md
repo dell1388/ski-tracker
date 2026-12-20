@@ -1,0 +1,35 @@
+# Ski Tracker
+
+Android app that logs ski days from the phone's own sensors. No account, no cloud, no Play Services.
+
+## What it tracks
+- **Runs** and **lifts**, split automatically by altitude (a turn needs a 25 m / 82 ft reversal); slow climbs (hiking/skinning) are tagged separately.
+- **Vertical** (per run and total), **distance**, **top speed**, **average speed** (moving time only).
+- **Time on runs vs lifts**, peak and base altitude.
+- **Jumps**: airtime from the accelerometer (freefall ≥ 0.2 s followed by a landing impact ≥ 1.6 g), landing g.
+- GPX export.
+
+## How
+| Sensor | Rate | Used for |
+|---|---|---|
+| GPS | 1 Hz | position, doppler speed, absolute altitude anchor |
+| Barometer | averaged to 1 Hz | altitude shape (much smoother than GPS); GPS corrects weather drift via a 20-min rolling-median offset |
+| Accelerometer | 50 Hz | jump detection (streamed; only jumps are stored) |
+
+No barometer → falls back to median-filtered GPS altitude.
+
+Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`); summaries are recomputed on load, so analyzer improvements apply to old days.
+
+## Layout
+- `core/` – pure Kotlin analytics (`SkiAnalyzer`, `AirtimeDetector`, CSV/GPX). Unit-tested against a simulated ski day (noise, weather drift, GPS speed glitch, injected jumps).
+- `app/` – Compose UI + foreground recording service (screen-off OK, partial wake lock).
+
+## Build
+```
+./gradlew :core:test          # no Android SDK needed
+./gradlew :app:assembleDebug  # needs Android SDK (ANDROID_HOME or local.properties)
+```
+CI (`.github/workflows/build.yml`) runs the tests and uploads an installable APK artifact.
+
+## Use
+Start at the base, phone in a pocket, screen off. Stop at the end of the day. Stats update every 10 s while recording; the notification shows runs/vert/top speed.
