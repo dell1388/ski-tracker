@@ -158,6 +158,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+        Cloud.syncInBackground(this)
         stopSelf()
     }
 

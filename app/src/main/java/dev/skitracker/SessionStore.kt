@@ -50,6 +50,10 @@ object SessionStore {
         return s
     }
 
+    fun invalidate(id: String) {
+        cache.remove(id)
+    }
+
     fun delete(ctx: Context, id: String) {
         cache.remove(id)
         File(root(ctx), id).deleteRecursively()

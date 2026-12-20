@@ -1,6 +1,7 @@
 package dev.skitracker
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -74,7 +75,22 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        BuildInfo.VERSION = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
+        Cloud.refresh(this)
+        handleSignIn(intent)
         setContent { SkiTheme { App() } }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleSignIn(intent)
+    }
+
+    private fun handleSignIn(intent: Intent?) {
+        val uri = intent?.data
+        if (!Cloud.isRedirect(uri)) return
+        val app = applicationContext
+        Thread({ Cloud.finishSignIn(app, uri!!) }, "ski-signin").start()
     }
 }
 
@@ -89,8 +105,9 @@ private fun App() {
     var openId by remember { mutableStateOf<String?>(null) }
     var listVersion by remember { mutableIntStateOf(0) }
 
-    // Refresh lists when a recording ends.
-    LaunchedEffect(live.recording) { if (!live.recording) listVersion++ }
+    val cloud by Cloud.status.collectAsStateWithLifecycle()
+    // Refresh lists when a recording ends or a sync restores days.
+    LaunchedEffect(live.recording, cloud.lastSyncMs) { if (!live.recording) listVersion++ }
 
     Scaffold(
         containerColor = Palette.bg,
@@ -324,6 +341,7 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit) {
                 FilterChip(selected = !units.imperial, onClick = { onUnits(Units(false).also { Units.save(ctx, false) }) }, label = { Text("m · km/h") })
             }
         }
+        BackupCard()
         SoundCard()
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -385,6 +403,34 @@ internal fun StatGrid(stats: List<Pair<String, String>>) {
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
+        }
+    }
+}
+
+/** Online backup to benpewitt.com with a rhysfuller.com account. */
+@Composable
+private fun BackupCard() {
+    val ctx = LocalContext.current
+    val st by Cloud.status.collectAsStateWithLifecycle()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Online backup", fontWeight = FontWeight.SemiBold)
+            if (!st.signedIn) {
+                Text(
+                    "Sign in with your rhysfuller.com account to back up every day to benpewitt.com and get them back after a reinstall or on a new phone.",
+                    color = Palette.muted, fontSize = 13.sp,
+                )
+                Button(onClick = { Cloud.signIn(ctx) }, enabled = !st.busy) { Text("Sign in with rhysfuller.com") }
+            } else {
+                Text("Signed in as ${st.user ?: "you"}", fontSize = 14.sp)
+                if (st.lastSyncMs > 0) Text("Last sync ${SessionStore.title(st.lastSyncMs)}", color = Palette.muted, fontSize = 12.sp)
+                Text("Days upload when a recording ends. Sync also restores days missing from this phone.", color = Palette.muted, fontSize = 12.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { Cloud.syncInBackground(ctx) }, enabled = !st.busy) { Text(if (st.busy) "Syncing…" else "Sync now") }
+                    TextButton(onClick = { Cloud.signOut(ctx) }, enabled = !st.busy) { Text("Sign out") }
+                }
+            }
+            st.message?.let { Text(it, color = Palette.muted, fontSize = 12.sp) }
         }
     }
 }

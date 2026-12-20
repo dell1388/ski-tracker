@@ -20,6 +20,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
   | Lift line (stopped > 30 s) | two low, quiet 262 Hz beeps |
   | Break (walk → long stop → walk) | quiet low slide down |
   Driven by a separate fast live detector (`LiveClassifier`: climb rate, speed, boot-stride impacts); a few seconds of lag. Final stats still come from the after-the-fact analysis. Thresholds are first guesses, to be tuned with raw logs.
+- **Online backup** (Settings): sign in with a rhysfuller.com account; each day uploads to benpewitt.com when recording ends, and Sync restores days after a reinstall or on a new phone. Server side: `accounts/` in the website repo.
 - GPX export.
 - **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats.
 
