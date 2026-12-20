@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -20,7 +23,28 @@ jobs:
         run: ./gradlew :core:test
       - name: Build APK
         run: ./gradlew :app:assembleRelease
+      - name: Name the APK
+        id: apk
+        run: |
+          VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
+          cp app/build/outputs/apk/release/app-release.apk "ski-tracker-$VERSION.apk"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
           name: ski-tracker-apk
-          path: app/build/outputs/apk/release/*.apk
+          path: ski-tracker-*.apk
+      # Phone-friendly download: one GitHub Release per version with the .apk attached directly.
+      - name: Publish release
+        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.apk.outputs.version }}
+        run: |
+          TAG="v$VERSION"
+          APK="ski-tracker-$VERSION.apk"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            gh release create "$TAG" "$APK" --title "Ski Tracker $VERSION" --target "$GITHUB_SHA" \
+              --notes "On the phone: tap $APK under Assets, then open it to install."
+          fi
