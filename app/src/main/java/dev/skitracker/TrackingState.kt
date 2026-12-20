@@ -18,6 +18,7 @@ data class LiveState(
     val currentAltM: Double = Double.NaN,
     val hasBarometer: Boolean = false,
     val hasAccelerometer: Boolean = false,
+    val rawLogging: Boolean = false,
 )
 
 object TrackingState {

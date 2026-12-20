@@ -21,6 +21,7 @@ object SessionStore {
     const val GPS = "gps.csv"
     const val BARO = "baro.csv"
     const val JUMPS = "jumps.csv"
+    const val RAW = "raw.bin.gz"
 
     private val cache = ConcurrentHashMap<String, SessionSummary>()
 
@@ -56,6 +57,18 @@ object SessionStore {
 
     fun title(startMs: Long): String =
         SimpleDateFormat("EEE MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(startMs))
+
+    /** The day's raw sensor log, if it was recorded with raw logging on. */
+    fun rawFile(ctx: Context, id: String): File? = File(dir(ctx, id), RAW).takeIf { it.exists() && it.length() > 0 }
+
+    /** Shareable content:// Uri for the raw log, named by date. */
+    fun exportRaw(ctx: Context, id: String, startMs: Long): Uri? {
+        val src = rawFile(ctx, id) ?: return null
+        val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
+        val f = File(dir, "ski-raw-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(startMs)) + ".bin.gz")
+        src.copyTo(f, overwrite = true)
+        return FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+    }
 
     /** Writes a GPX file to cache/exports and returns a shareable content:// Uri. */
     fun exportGpx(ctx: Context, s: SessionSummary): Uri {

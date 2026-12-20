@@ -150,6 +150,18 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
                 OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
             }
         }
+        SessionStore.rawFile(ctx, id)?.let { raw ->
+            item {
+                OutlinedButton(onClick = {
+                    val uri = SessionStore.exportRaw(ctx, id, s.startMs) ?: return@OutlinedButton
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("application/gzip")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(Intent.createChooser(send, "Export raw log"))
+                }) { Text(String.format("Export raw log (%.1f MB)", raw.length() / 1e6)) }
+            }
+        }
     }
 
     if (confirmDelete) {

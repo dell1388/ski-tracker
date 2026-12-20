@@ -28,6 +28,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
@@ -145,7 +146,8 @@ private fun LiveScreen(live: LiveState, units: Units, onStop: () -> Unit) {
             else -> "GPS ±${live.lastAccuracyM.toInt()} m · ${live.gpsFixes} fixes"
         }
         Text(
-            "$gpsText · barometer ${if (live.hasBarometer) "yes" else "no"} · accelerometer ${if (live.hasAccelerometer) "yes" else "no"}",
+            "$gpsText · barometer ${if (live.hasBarometer) "yes" else "no"} · accelerometer ${if (live.hasAccelerometer) "yes" else "no"}" +
+                if (live.rawLogging) " · raw log on" else "",
             color = Color.Gray, fontSize = 13.sp,
         )
         Text("Stats update every 10 s. Runs count once you've dropped 25 m (82 ft).", color = Color.Gray, fontSize = 13.sp)
@@ -168,6 +170,14 @@ private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: 
 
     Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(64.dp)) {
         Text("Start ski day", fontSize = 20.sp)
+    }
+    var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Raw sensor log")
+            Text("Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day.", color = Color.Gray, fontSize = 12.sp)
+        }
+        Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
     }
     Spacer(Modifier.height(8.dp))
     if (!sessions.isNullOrEmpty()) {

@@ -31,10 +31,12 @@ import dev.skitracker.core.AirtimeDetector
 import dev.skitracker.core.GpsFix
 import dev.skitracker.core.Jump
 import dev.skitracker.core.PressureSample
+import dev.skitracker.core.RawLog
 import dev.skitracker.core.SessionCsv
 import dev.skitracker.core.SkiAnalyzer
 import java.io.BufferedWriter
 import java.io.File
+import java.io.FileOutputStream
 
 /**
  * Foreground service that records GPS (1 Hz), barometer (averaged to 1 Hz) and the accelerometer
@@ -57,6 +59,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private var gpsOut: BufferedWriter? = null
     private var baroOut: BufferedWriter? = null
     private var jumpsOut: BufferedWriter? = null
+    /** Optional full-rate raw sensor log (Settings → raw log). Off by default. */
+    private var rawOut: RawLog.Writer? = null
 
     private var baroSum = 0.0
     private var baroCount = 0
@@ -104,12 +108,15 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         gpsOut = writer(File(dir, SessionStore.GPS), SessionCsv.GPS_HEADER)
         baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
         jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
+        val raw = Settings.rawLog(this)
+        rawOut = if (raw) RawLog.Writer(FileOutputStream(File(dir, SessionStore.RAW))) else null
 
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         pressure?.let { sm.registerListener(this, it, 200_000, handler) }
         accel?.let { sm.registerListener(this, it, 20_000, handler) }
+        if (raw) sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, 20_000, handler) }
 
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, thread.looper)
@@ -117,7 +124,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         TrackingState.update {
             LiveState(
                 recording = true, sessionId = dir.name, startMs = startMs,
-                hasBarometer = pressure != null, hasAccelerometer = accel != null,
+                hasBarometer = pressure != null, hasAccelerometer = accel != null, rawLogging = raw,
             )
         }
         handler.postDelayed(refresh, REFRESH_MS)
@@ -135,7 +142,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         airtime.flush()?.let(::addJump)
         flushBaroBucket()
         listOf(gpsOut, baroOut, jumpsOut).forEach { runCatching { it?.close() } }
-        gpsOut = null; baroOut = null; jumpsOut = null
+        runCatching { rawOut?.close() }
+        gpsOut = null; baroOut = null; jumpsOut = null; rawOut = null
 
         val summary = SkiAnalyzer.analyze(gps, baro, jumps)
         TrackingState.update { it.copy(recording = false, summary = summary) }
@@ -171,6 +179,15 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         )
         gps += fix
         gpsOut?.apply { write(SessionCsv.gpsLine(fix)); newLine() }
+        rawSafe { it.gps(
+            bootWallMs * 1000 + location.elapsedRealtimeNanos / 1000,
+            location.latitude, location.longitude,
+            if (location.hasAltitude()) location.altitude.toFloat() else Float.NaN,
+            if (location.hasSpeed()) location.speed else Float.NaN,
+            if (location.hasAccuracy()) location.accuracy else Float.NaN,
+            if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters else Float.NaN,
+            if (location.hasBearing()) location.bearing else Float.NaN,
+        ) }
         TrackingState.update {
             it.copy(gpsFixes = gps.size, lastAccuracyM = fix.accuracyM, currentSpeedMps = maxOf(fix.speedMps, 0.0))
         }
@@ -184,6 +201,15 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     override fun onSensorChanged(event: SensorEvent) {
         if (!recording) return
         val tMs = bootWallMs + event.timestamp / 1_000_000
+        rawSafe { w ->
+            val tUs = bootWallMs * 1000 + event.timestamp / 1000
+            val v = event.values
+            when (event.sensor.type) {
+                Sensor.TYPE_ACCELEROMETER -> w.vec(RawLog.ACCEL, tUs, v[0], v[1], v[2])
+                Sensor.TYPE_GYROSCOPE -> w.vec(RawLog.GYRO, tUs, v[0], v[1], v[2])
+                Sensor.TYPE_PRESSURE -> w.pressure(tUs, v[0])
+            }
+        }
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> airtime.onSample(
                 tMs, event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
@@ -208,6 +234,18 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         baroSum = 0.0; baroCount = 0; baroBucketStart = -1
     }
 
+    /** Raw logging must never take the recording down: on a write error (disk full) it just stops. */
+    private inline fun rawSafe(block: (RawLog.Writer) -> Unit) {
+        val w = rawOut ?: return
+        try {
+            block(w)
+        } catch (e: java.io.IOException) {
+            runCatching { w.close() }
+            rawOut = null
+            TrackingState.update { it.copy(rawLogging = false) }
+        }
+    }
+
     private fun addJump(j: Jump) {
         jumps += j
         jumpsOut?.apply { write(SessionCsv.jumpLine(j)); newLine(); flush() }
@@ -219,6 +257,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         override fun run() {
             if (!recording) return
             listOf(gpsOut, baroOut).forEach { runCatching { it?.flush() } }
+            runCatching { rawOut?.flush() }
             val s = SkiAnalyzer.analyze(gps, baro, jumps)
             val alt = s.track.lastOrNull()?.altM ?: Double.NaN
             TrackingState.update { it.copy(summary = s, currentAltM = alt) }
