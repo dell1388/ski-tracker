@@ -55,6 +55,8 @@ object SessionStore {
         File(root(ctx), id).deleteRecursively()
     }
 
+    fun clock(ms: Long): String = SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(ms))
+
     fun title(startMs: Long): String =
         SimpleDateFormat("EEE MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(startMs))
 

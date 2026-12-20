@@ -41,7 +41,7 @@ private val shortDate = SimpleDateFormat("MMM d", Locale.getDefault())
 private fun day(ms: Long) = shortDate.format(Date(ms))
 
 @Composable
-internal fun SeasonScreen(units: Units, onBack: () -> Unit, onOpenDay: (String) -> Unit) {
+internal fun SeasonScreen(units: Units, onBack: (() -> Unit)?, onOpenDay: (String) -> Unit) {
     val ctx = LocalContext.current
     // Trail names come from each day's cached OpenStreetMap data (fetched when the day is opened).
     val seasons by produceState<List<SeasonSummary>?>(null) {
@@ -52,8 +52,8 @@ internal fun SeasonScreen(units: Units, onBack: () -> Unit, onOpenDay: (String) 
 
     val list = seasons
     Row(verticalAlignment = Alignment.CenterVertically) {
-        TextButton(onClick = onBack) { Text("← Back") }
-        Text("Season", fontWeight = FontWeight.SemiBold)
+        if (onBack != null) TextButton(onClick = onBack) { Text("← Back") }
+        Text("Season", fontSize = 24.sp, fontWeight = FontWeight.Bold)
     }
     when {
         list == null -> Text("Loading…", color = Color.Gray)

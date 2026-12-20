@@ -87,6 +87,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
                 ),
             )
         }
+        item { AltitudeProfile(s, units) }
         item { TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, s.otherS, s.skiingFraction) }
         item {
             val trailText = when (val t = trailState) {
@@ -174,20 +175,6 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
             },
             dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
         )
-    }
-}
-
-/** Where the day went: skiing, riding, queueing, everything else. */
-@Composable
-internal fun TimeSplit(runS: Double, liftS: Double, waitS: Double, otherS: Double, skiingFraction: Double) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp)) {
-            Text("Skiing ${(skiingFraction * 100).roundToInt()}% of the day", fontWeight = FontWeight.SemiBold)
-            Text(
-                "Skiing ${Units.duration(runS)} · on lifts ${Units.duration(liftS)} · in line ${Units.duration(waitS)} · other ${Units.duration(otherS)}",
-                color = Color.Gray, fontSize = 14.sp,
-            )
-        }
     }
 }
 

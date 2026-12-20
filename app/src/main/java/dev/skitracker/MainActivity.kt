@@ -1,16 +1,17 @@
 package dev.skitracker
 
 import android.Manifest
-import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -19,26 +20,37 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
-import androidx.compose.material3.AssistChip
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -51,7 +63,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.skitracker.core.Cue
 import dev.skitracker.core.SessionSummary
@@ -61,84 +72,165 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
-        setContent {
-            MaterialTheme(colorScheme = darkColorScheme(primary = Color(0xFF4FC3F7), background = Color(0xFF0B1A2A), surface = Color(0xFF0B1A2A))) {
-                Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-                    App()
-                }
-            }
-        }
+        setContent { SkiTheme { App() } }
     }
 }
+
+private enum class Tab(val label: String) { RECORD("Record"), DAYS("Days"), SEASON("Season"), SETTINGS("Settings") }
 
 @Composable
 private fun App() {
     val ctx = LocalContext.current
     val live by TrackingState.state.collectAsStateWithLifecycle()
     var units by remember { mutableStateOf(Units.fromPrefs(ctx)) }
+    var tab by remember { mutableStateOf(Tab.RECORD) }
     var openId by remember { mutableStateOf<String?>(null) }
-    var showSeason by remember { mutableStateOf(false) }
-    var listVersion by remember { mutableStateOf(0) }
+    var listVersion by remember { mutableIntStateOf(0) }
 
-    val permissions = buildList {
-        add(Manifest.permission.ACCESS_FINE_LOCATION)
-        add(Manifest.permission.ACCESS_COARSE_LOCATION)
-        if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-    }.toTypedArray()
-    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+    // Refresh lists when a recording ends.
+    LaunchedEffect(live.recording) { if (!live.recording) listVersion++ }
+
+    Scaffold(
+        containerColor = Palette.bg,
+        bottomBar = {
+            NavigationBar(containerColor = Palette.panel) {
+                Tab.entries.forEach { t ->
+                    NavigationBarItem(
+                        selected = tab == t,
+                        onClick = { tab = t; openId = null },
+                        icon = {
+                            Icon(
+                                when (t) {
+                                    Tab.RECORD -> Icons.Filled.PlayArrow
+                                    Tab.DAYS -> Icons.Filled.List
+                                    Tab.SEASON -> Icons.Filled.DateRange
+                                    Tab.SETTINGS -> Icons.Filled.Settings
+                                },
+                                contentDescription = t.label,
+                            )
+                        },
+                        label = { Text(t.label) },
+                    )
+                }
+            }
+        },
+    ) { inner ->
+        Box(Modifier.fillMaxSize().padding(inner).padding(horizontal = 16.dp, vertical = 12.dp)) {
+            val id = openId
+            when {
+                id != null -> {
+                    BackHandler { openId = null }
+                    DetailScreen(id, units, onBack = { openId = null }, onDeleted = { openId = null; listVersion++ })
+                }
+                tab == Tab.RECORD -> if (live.recording) LiveScreen(live, units) else RecordTab(units, listVersion, onOpen = { openId = it })
+                tab == Tab.DAYS -> Column { DaysTab(units, listVersion, onOpen = { openId = it }) }
+                tab == Tab.SEASON -> Column { SeasonScreen(units, onBack = null, onOpenDay = { openId = it }) }
+                tab == Tab.SETTINGS -> SettingsTab(units, onUnits = { units = it })
+            }
+        }
+    }
+}
+
+// ---- record ------------------------------------------------------------------------------
+
+@Composable
+private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
+    val ctx = LocalContext.current
+    val setup = rememberSetupStatus()
+    var askSetup by remember { mutableStateOf(false) }
+    val lastDay by produceState<Pair<String, SessionSummary>?>(null, version) {
+        value = withContext(Dispatchers.IO) { SessionStore.list(ctx).firstOrNull()?.let { it to SessionStore.load(ctx, it) } }
+    }
+    val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) TrackingService.start(ctx)
     }
 
-    fun start() {
-        val granted = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (granted) TrackingService.start(ctx) else launcher.launch(permissions)
+    fun start(force: Boolean) {
+        val now = SetupStatus.read(ctx)
+        when {
+            !now.canRecord -> askLocation.launch(
+                buildList {
+                    add(Manifest.permission.ACCESS_FINE_LOCATION)
+                    add(Manifest.permission.ACCESS_COARSE_LOCATION)
+                    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
+                }.toTypedArray(),
+            )
+            !now.complete && !force -> askSetup = true
+            else -> TrackingService.start(ctx)
+        }
     }
 
-    // Refresh the list when a recording ends.
-    LaunchedEffect(live.recording) { if (!live.recording) listVersion++ }
-
-    Column(Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Ski Tracker", fontSize = 26.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            TextButton(onClick = { units = Units(!units.imperial).also { Units.save(ctx, it.imperial) } }) {
-                Text(if (units.imperial) "ft · mph" else "m · km/h")
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Text("Ski Tracker", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            Button(
+                onClick = { start(force = false) },
+                shape = CircleShape,
+                modifier = Modifier.size(180.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Palette.accent),
+            ) {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("START", fontSize = 28.sp, fontWeight = FontWeight.Black, color = Color(0xFF00283A))
+                    Text("ski day", fontSize = 14.sp, color = Color(0xFF00283A))
+                }
             }
         }
-        Spacer(Modifier.height(12.dp))
-
-        val id = openId
-        when {
-            live.recording -> LiveScreen(live, units, onStop = { TrackingService.stop(ctx) })
-            id != null -> {
-                BackHandler { openId = null }
-                DetailScreen(id, units, onBack = { openId = null }, onDeleted = { openId = null; listVersion++ })
-            }
-            showSeason -> {
-                BackHandler { showSeason = false }
-                SeasonScreen(units, onBack = { showSeason = false }, onOpenDay = { showSeason = false; openId = it })
-            }
-            else -> HomeScreen(units, listVersion, onStart = ::start, onOpen = { openId = it }, onSeason = { showSeason = true })
+        Text(
+            "Start at the base, phone in a pocket, screen off. You'll hear a cue each time the state changes.",
+            color = Palette.muted, fontSize = 13.sp,
+        )
+        if (!setup.complete) SetupCard(setup)
+        lastDay?.let { (id, s) ->
+            Text("Last day", fontWeight = FontWeight.SemiBold)
+            DayCard(s, units) { onOpen(id) }
         }
+    }
+
+    if (askSetup) {
+        AlertDialog(
+            onDismissRequest = { askSetup = false },
+            title = { Text("Keep recording with the screen off?") },
+            text = {
+                Text(
+                    "Some setup is missing, so Android may pause or stop the recording once the phone is locked. " +
+                        "The checklist on this screen fixes it in a few taps.",
+                )
+            },
+            confirmButton = { TextButton(onClick = { askSetup = false }) { Text("Set up first") } },
+            dismissButton = { TextButton(onClick = { askSetup = false; start(force = true) }) { Text("Start anyway") } },
+        )
     }
 }
 
 // ---- live --------------------------------------------------------------------------------
 
 @Composable
-private fun LiveScreen(live: LiveState, units: Units, onStop: () -> Unit) {
+private fun LiveScreen(live: LiveState, units: Units) {
+    val ctx = LocalContext.current
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
+    var confirmStop by remember { mutableStateOf(false) }
     val s = live.summary
+    val stateColor = Palette.state(live.liveState)
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("Recording · ${Units.duration((now - live.startMs) / 1000.0)}", color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
-        Text("Now: ${LiveLabels.of(live.liveState)}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).padding(end = 0.dp)) {
+                androidx.compose.foundation.Canvas(Modifier.size(10.dp)) { drawCircle(Palette.danger) }
+            }
+            Text("  Recording · ${Units.duration((now - live.startMs) / 1000.0)}", color = Palette.muted, fontWeight = FontWeight.SemiBold)
+        }
+        Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = stateColor.copy(alpha = 0.22f))) {
+            Column(Modifier.padding(16.dp)) {
+                Text("Now", color = Palette.muted, fontSize = 13.sp)
+                Text(LiveLabels.of(live.liveState), fontSize = 34.sp, fontWeight = FontWeight.Black, color = stateColor)
+                Text(units.speed(live.currentSpeedMps) + " · " + units.alt(live.currentAltM), fontSize = 18.sp)
+            }
+        }
         StatGrid(
             listOf(
-                "Speed" to units.speed(live.currentSpeedMps),
-                "Altitude" to units.alt(live.currentAltM),
                 "Runs" to "${s?.runCount ?: 0}",
                 "Vertical" to units.alt(s?.totalVerticalM ?: 0.0),
                 "Top speed" to units.speed(s?.topSpeedMps ?: 0.0),
@@ -147,67 +239,130 @@ private fun LiveScreen(live: LiveState, units: Units, onStop: () -> Unit) {
                 "Jumps" to "${s?.jumpCount ?: 0}",
             ),
         )
-        val gpsText = when {
-            live.gpsFixes == 0 -> "Waiting for GPS…"
-            else -> "GPS ±${live.lastAccuracyM.toInt()} m · ${live.gpsFixes} fixes"
-        }
+        val gpsText = if (live.gpsFixes == 0) "Waiting for GPS…" else "GPS ±${live.lastAccuracyM.toInt()} m"
         Text(
-            "$gpsText · barometer ${if (live.hasBarometer) "yes" else "no"} · accelerometer ${if (live.hasAccelerometer) "yes" else "no"}" +
-                if (live.rawLogging) " · raw log on" else "",
-            color = Color.Gray, fontSize = 13.sp,
+            listOfNotNull(
+                gpsText,
+                if (live.hasBarometer) "barometer" else "no barometer",
+                if (live.rawLogging) "raw log on" else null,
+                "sound: " + Settings.audio(ctx).name.lowercase(),
+            ).joinToString(" · "),
+            color = Palette.muted, fontSize = 13.sp,
         )
-        Text("Stats update every 10 s. Runs count once you've dropped 25 m (82 ft).", color = Color.Gray, fontSize = 13.sp)
         Button(
-            onClick = onStop,
+            onClick = { confirmStop = true },
             modifier = Modifier.fillMaxWidth().height(56.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFD32F2F)),
+            colors = ButtonDefaults.buttonColors(containerColor = Palette.danger),
         ) { Text("Stop", fontSize = 18.sp) }
+    }
+
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("End the ski day?") },
+            text = { Text("Recording stops and the day is saved.") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; TrackingService.stop(ctx) }) { Text("End day") } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Keep recording") } },
+        )
     }
 }
 
-// ---- home --------------------------------------------------------------------------------
+// ---- days --------------------------------------------------------------------------------
 
 @Composable
-private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: (String) -> Unit, onSeason: () -> Unit) {
+private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     val ctx = LocalContext.current
     val sessions by produceState<List<Pair<String, SessionSummary>>?>(null, version) {
         value = withContext(Dispatchers.IO) { SessionStore.list(ctx).map { it to SessionStore.load(ctx, it) } }
     }
-
-    Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(64.dp)) {
-        Text("Start ski day", fontSize = 20.sp)
-    }
-    SoundCard()
-    Spacer(Modifier.height(8.dp))
-    var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            Text("Raw sensor log")
-            Text("Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day.", color = Color.Gray, fontSize = 12.sp)
-        }
-        Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
-    }
-    Spacer(Modifier.height(8.dp))
-    if (!sessions.isNullOrEmpty()) {
-        OutlinedButton(onClick = onSeason, modifier = Modifier.fillMaxWidth()) { Text("Season stats") }
-    }
-    Spacer(Modifier.height(16.dp))
+    Text("Days", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+    Spacer(Modifier.height(10.dp))
     val list = sessions
     when {
-        list == null -> Text("Loading…", color = Color.Gray)
-        list.isEmpty() -> Text(
-            "No days yet. Start recording at the base; keep the phone in a pocket. Screen can be off.",
-            color = Color.Gray,
-        )
-        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(list, key = { it.first }) { (id, s) ->
-                Card(Modifier.fillMaxWidth().clickable { onOpen(id) }) {
-                    Column(Modifier.padding(14.dp)) {
-                        Text(SessionStore.title(s.startMs), fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "${s.runCount} runs · ${units.alt(s.totalVerticalM)} · top ${units.speed(s.topSpeedMps)} · ${Units.duration(s.totalTimeS)}",
-                            color = Color.Gray, fontSize = 14.sp,
-                        )
+        list == null -> Text("Loading…", color = Palette.muted)
+        list.isEmpty() -> Text("No days yet. Start one from Record.", color = Palette.muted)
+        else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+            items(list, key = { it.first }) { (id, s) -> DayCard(s, units) { onOpen(id) } }
+        }
+    }
+}
+
+@Composable
+private fun DayCard(s: SessionSummary, units: Units, onClick: () -> Unit) {
+    Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(SessionStore.title(s.startMs), color = Palette.muted, fontSize = 13.sp)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(units.alt(s.totalVerticalM), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                Text("  vertical", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
+            }
+            Text(
+                "${s.runCount} runs · top ${units.speed(s.topSpeedMps)} · ${units.dist(s.runDistanceM)} · ${Units.duration(s.totalTimeS)}",
+                fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+// ---- settings ----------------------------------------------------------------------------
+
+@Composable
+private fun SettingsTab(units: Units, onUnits: (Units) -> Unit) {
+    val ctx = LocalContext.current
+    val setup = rememberSetupStatus()
+    var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
+    val version = remember {
+        runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text("Settings", fontSize = 24.sp, fontWeight = FontWeight.Bold)
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Units", modifier = Modifier.weight(1f))
+                FilterChip(selected = units.imperial, onClick = { onUnits(Units(true).also { Units.save(ctx, true) }) }, label = { Text("ft · mph") })
+                FilterChip(selected = !units.imperial, onClick = { onUnits(Units(false).also { Units.save(ctx, false) }) }, label = { Text("m · km/h") })
+            }
+        }
+        SoundCard()
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Raw sensor log")
+                    Text("Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day.", color = Palette.muted, fontSize = 12.sp)
+                }
+                Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
+            }
+        }
+        SetupCard(setup)
+        Text("Ski Tracker $version", color = Palette.muted, fontSize = 12.sp)
+    }
+}
+
+/** Sound cue setting (tones / voice / off) and a tap-to-hear preview of each cue. */
+@Composable
+private fun SoundCard() {
+    val ctx = LocalContext.current
+    val player = remember { CuePlayer(ctx) }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+    var mode by remember { mutableStateOf(Settings.audio(ctx)) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sound cues", modifier = Modifier.weight(1f))
+                listOf(AudioMode.TONES to "Tones", AudioMode.VOICE to "Voice", AudioMode.OFF to "Off").forEach { (m, label) ->
+                    FilterChip(
+                        selected = mode == m,
+                        onClick = { mode = m; Settings.setAudio(ctx, m); if (m == AudioMode.VOICE) player.prepareVoice() },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (mode != AudioMode.OFF) {
+                Text("Tap to hear:", color = Palette.muted, fontSize = 12.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(Cue.entries.toList()) { c ->
+                        AssistChip(onClick = { player.play(listOf(c), mode) }, label = { Text(c.spoken) })
                     }
                 }
             }
@@ -223,43 +378,12 @@ internal fun StatGrid(stats: List<Pair<String, String>>) {
                 row.forEach { (label, value) ->
                     Card(Modifier.weight(1f)) {
                         Column(Modifier.padding(12.dp)) {
-                            Text(label, color = Color.Gray, fontSize = 13.sp)
+                            Text(label, color = Palette.muted, fontSize = 13.sp)
                             Text(value, fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-/** Sound cue setting (tones / voice / off) and a tap-to-hear preview of each cue. */
-@Composable
-private fun SoundCard() {
-    val ctx = LocalContext.current
-    val player = remember { CuePlayer(ctx) }
-    DisposableEffect(Unit) { onDispose { player.release() } }
-    var mode by remember { mutableStateOf(Settings.audio(ctx)) }
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Sound cues", modifier = Modifier.weight(1f))
-                listOf(AudioMode.TONES to "Tones", AudioMode.VOICE to "Voice", AudioMode.OFF to "Off").forEach { (m, label) ->
-                    FilterChip(
-                        selected = mode == m,
-                        onClick = { mode = m; Settings.setAudio(ctx, m); if (m == AudioMode.VOICE) player.prepareVoice() },
-                        label = { Text(label) },
-                    )
-                }
-            }
-            if (mode != AudioMode.OFF) {
-                Text("Tap to hear:", color = Color.Gray, fontSize = 12.sp)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(Cue.entries.toList()) { c ->
-                        AssistChip(onClick = { player.play(listOf(c), mode) }, label = { Text(c.spoken) })
-                    }
-                }
             }
         }
     }
