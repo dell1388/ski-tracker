@@ -123,7 +123,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         if (raw) sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, 20_000, handler) }
 
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
-        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, this, thread.looper)
+        // Ask for 5 Hz; phones whose GPS chip tops out at 1 Hz just deliver 1 Hz.
+        lm.requestLocationUpdates(LocationManager.GPS_PROVIDER, GPS_INTERVAL_MS, 0f, this, thread.looper)
 
         TrackingState.update {
             LiveState(
@@ -315,6 +316,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
+        private const val GPS_INTERVAL_MS = 200L
         const val ACTION_STOP = "dev.skitracker.STOP"
 
         fun start(ctx: Context) =

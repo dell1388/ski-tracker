@@ -87,4 +87,32 @@ class SkiAnalyzerTest {
     fun pressureAltitudeRoundTrip() {
         for (h in listOf(0.0, 1000.0, 3500.0)) near(h, Geo.pressureToAltM(Geo.altToPressureHPa(h)), 0.01, "alt")
     }
+
+    /** The same day at 5 Hz GPS (independent altitude noise per fix). */
+    private fun at5Hz(day: SyntheticDay): List<GpsFix> {
+        val rnd = kotlin.random.Random(9)
+        fun g() = java.util.Random(rnd.nextLong()).nextGaussian()
+        return day.gps.zipWithNext().flatMap { (a, b) ->
+            (0 until 5).map { k ->
+                val f = k / 5.0
+                GpsFix(
+                    a.tMs + k * 200L, a.lat + (b.lat - a.lat) * f, a.lon + (b.lon - a.lon) * f,
+                    a.altM + (b.altM - a.altM) * f + 6.0 * g(), a.speedMps + (b.speedMps - a.speedMps) * f, 5.0, 8.0,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun fiveHzGpsGivesSameResults() {
+        val day = SyntheticDay()
+        val gps = at5Hz(day)
+        val withBaro = SkiAnalyzer.analyze(gps, day.baro)
+        assertEquals(5, withBaro.runCount)
+        near(3000.0, withBaro.totalVerticalM, 150.0, "vertical, 5 Hz + baro")
+        val gpsOnly = SkiAnalyzer.analyze(gps)
+        assertEquals(5, gpsOnly.runCount)
+        assertEquals(5, gpsOnly.liftCount)
+        near(3000.0, gpsOnly.totalVerticalM, 200.0, "vertical, 5 Hz GPS only")
+    }
 }

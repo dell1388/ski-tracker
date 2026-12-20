@@ -120,4 +120,24 @@ class LiveClassifierTest {
         s.phase(30, 1.2, stepHz = 1.6)
         assertEquals(listOf(Cue.WALKING), s.cues)
     }
+
+    @Test
+    fun fiveHzGpsGivesSameCues() {
+        val day = SyntheticDay(laps = 2)
+        val lc = LiveClassifier()
+        val cues = ArrayList<Cue>()
+        var a = 0
+        for (i in day.gps.indices) {
+            lc.onPressure(day.baro[i].tMs, day.baro[i].hPa)
+            for (k in 0 until 5) {
+                val t = day.gps[i].tMs + k * 200L
+                while (a < day.accel.size && day.accel[a][0] < t) {
+                    val s = day.accel[a++]; lc.onAccel(s[0].toLong(), s[1], s[2], s[3])
+                }
+                cues += lc.onGps(day.gps[i].copy(tMs = t)).map { it.cue }
+            }
+        }
+        val lap = listOf(Cue.LIFT_LINE, Cue.LIFT_ON, Cue.LIFT_OFF, Cue.LIFT_LINE, Cue.SKI_START, Cue.SKI_END)
+        assertEquals((lap + lap).dropLast(1), cues)
+    }
 }

@@ -88,9 +88,14 @@ class LiveClassifier(private val cfg: Config = Config()) {
         val t = fix.tMs
         if (!fix.altM.isNaN()) push(gpsAltT, gpsAltV, t, fix.altM, 35.0)
         speeds.addLast(maxOf(0.0, fix.speedMps))
-        while (speeds.size > 3) speeds.removeFirst()
+        while (speeds.size > 5) speeds.removeFirst()
+        // Dwell counts are in seconds: evaluate at most once a second whatever the GPS rate.
+        if (t - lastEvalMs < 950) return emptyList()
+        lastEvalMs = t
         return evaluate(t)
     }
+
+    private var lastEvalMs = Long.MIN_VALUE / 2
 
     private fun push(ts: ArrayDeque<Long>, vs: ArrayDeque<Double>, t: Long, v: Double, keepS: Double) {
         ts.addLast(t); vs.addLast(v)

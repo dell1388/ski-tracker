@@ -26,7 +26,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 ## How
 | Sensor | Rate | Used for |
 |---|---|---|
-| GPS | 1 Hz | position, doppler speed, absolute altitude anchor |
+| GPS | 5 Hz requested (1 Hz on phones whose chip caps there) | position, doppler speed, absolute altitude anchor |
 | Barometer | averaged to 1 Hz | altitude shape (much smoother than GPS); GPS corrects weather drift via a 20-min rolling-median offset |
 | Accelerometer | 50 Hz | jump detection (streamed; only jumps are stored) |
 

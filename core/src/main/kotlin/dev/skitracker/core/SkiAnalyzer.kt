@@ -96,7 +96,12 @@ object SkiAnalyzer {
 
         if (baro.size < 10) {
             if (gpsAlt.all { it.isNaN() }) return DoubleArray(n) { 0.0 } to AltitudeSource.GPS
-            val smooth = Filters.movingAverage(Filters.runningMedian(gpsAlt, 2), 4)
+            // Windows in time (≈5 s median, ≈9 s average), so faster GPS rates smooth the same.
+            val perS = samplesPerSecond(fixes)
+            val smooth = Filters.movingAverage(
+                Filters.runningMedian(gpsAlt, maxOf(2, (2 * perS).toInt())),
+                maxOf(4, (4 * perS).toInt()),
+            )
             return smooth to AltitudeSource.GPS
         }
 
@@ -144,6 +149,14 @@ object SkiAnalyzer {
         val gt = gridT.toLongArray()
         val gv = gridV.toDoubleArray()
         return DoubleArray(n) { baroAtFix[it] + Filters.interp(gt, gv, fixes[it].tMs) } to AltitudeSource.BAROMETER
+    }
+
+    /** Median fix rate (Hz), from the median gap between fixes. */
+    internal fun samplesPerSecond(fixes: List<GpsFix>): Double {
+        if (fixes.size < 3) return 1.0
+        val gaps = DoubleArray(fixes.size - 1) { (fixes[it + 1].tMs - fixes[it].tMs).toDouble() }
+        val med = Filters.median(gaps, 0, gaps.size)
+        return if (med > 0) (1000.0 / med).coerceIn(0.2, 20.0) else 1.0
     }
 
     private fun interpolateNaN(x: DoubleArray): DoubleArray {
