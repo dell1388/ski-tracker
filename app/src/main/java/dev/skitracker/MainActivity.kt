@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -28,12 +29,15 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -49,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import dev.skitracker.core.Cue
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -129,6 +134,7 @@ private fun LiveScreen(live: LiveState, units: Units, onStop: () -> Unit) {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Recording · ${Units.duration((now - live.startMs) / 1000.0)}", color = Color(0xFFFF8A80), fontWeight = FontWeight.SemiBold)
+        Text("Now: ${LiveLabels.of(live.liveState)}", fontSize = 22.sp, fontWeight = FontWeight.Bold)
         StatGrid(
             listOf(
                 "Speed" to units.speed(live.currentSpeedMps),
@@ -171,6 +177,8 @@ private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: 
     Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(64.dp)) {
         Text("Start ski day", fontSize = 20.sp)
     }
+    SoundCard()
+    Spacer(Modifier.height(8.dp))
     var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
@@ -221,6 +229,37 @@ internal fun StatGrid(stats: List<Pair<String, String>>) {
                     }
                 }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+/** Sound cue setting (tones / voice / off) and a tap-to-hear preview of each cue. */
+@Composable
+private fun SoundCard() {
+    val ctx = LocalContext.current
+    val player = remember { CuePlayer(ctx) }
+    DisposableEffect(Unit) { onDispose { player.release() } }
+    var mode by remember { mutableStateOf(Settings.audio(ctx)) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Sound cues", modifier = Modifier.weight(1f))
+                listOf(AudioMode.TONES to "Tones", AudioMode.VOICE to "Voice", AudioMode.OFF to "Off").forEach { (m, label) ->
+                    FilterChip(
+                        selected = mode == m,
+                        onClick = { mode = m; Settings.setAudio(ctx, m); if (m == AudioMode.VOICE) player.prepareVoice() },
+                        label = { Text(label) },
+                    )
+                }
+            }
+            if (mode != AudioMode.OFF) {
+                Text("Tap to hear:", color = Color.Gray, fontSize = 12.sp)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(Cue.entries.toList()) { c ->
+                        AssistChip(onClick = { player.play(listOf(c), mode) }, label = { Text(c.spoken) })
+                    }
+                }
             }
         }
     }

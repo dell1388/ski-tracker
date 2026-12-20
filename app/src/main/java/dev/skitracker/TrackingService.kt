@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import dev.skitracker.core.AirtimeDetector
 import dev.skitracker.core.GpsFix
 import dev.skitracker.core.Jump
+import dev.skitracker.core.LiveClassifier
 import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
 import dev.skitracker.core.SessionCsv
@@ -55,6 +56,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private val baro = ArrayList<PressureSample>()
     private val jumps = ArrayList<Jump>()
     private val airtime = AirtimeDetector()
+    private val live = LiveClassifier()
+    private var player: CuePlayer? = null
 
     private var gpsOut: BufferedWriter? = null
     private var baroOut: BufferedWriter? = null
@@ -108,6 +111,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         gpsOut = writer(File(dir, SessionStore.GPS), SessionCsv.GPS_HEADER)
         baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
         jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
+        player = CuePlayer(this).also { if (Settings.audio(this) == AudioMode.VOICE) it.prepareVoice() }
         val raw = Settings.rawLog(this)
         rawOut = if (raw) RawLog.Writer(FileOutputStream(File(dir, SessionStore.RAW))) else null
 
@@ -148,6 +152,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val summary = SkiAnalyzer.analyze(gps, baro, jumps)
         TrackingState.update { it.copy(recording = false, summary = summary) }
 
+        player?.release()
+        player = null
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
@@ -188,8 +194,13 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters else Float.NaN,
             if (location.hasBearing()) location.bearing else Float.NaN,
         ) }
+        val cues = live.onGps(fix)
+        if (cues.isNotEmpty()) player?.play(cues.map { it.cue }, Settings.audio(this))
         TrackingState.update {
-            it.copy(gpsFixes = gps.size, lastAccuracyM = fix.accuracyM, currentSpeedMps = maxOf(fix.speedMps, 0.0))
+            it.copy(
+                gpsFixes = gps.size, lastAccuracyM = fix.accuracyM, currentSpeedMps = maxOf(fix.speedMps, 0.0),
+                liveState = live.state,
+            )
         }
     }
 
@@ -211,9 +222,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             }
         }
         when (event.sensor.type) {
-            Sensor.TYPE_ACCELEROMETER -> airtime.onSample(
-                tMs, event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
-            )?.let(::addJump)
+            Sensor.TYPE_ACCELEROMETER -> {
+                val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
+                live.onAccel(tMs, x, y, z)
+                airtime.onSample(tMs, x, y, z)?.let(::addJump)
+            }
 
             Sensor.TYPE_PRESSURE -> {
                 if (baroBucketStart < 0) baroBucketStart = tMs
@@ -230,6 +243,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         if (baroCount == 0) return
         val p = PressureSample(baroBucketStart + 500, baroSum / baroCount)
         baro += p
+        live.onPressure(p.tMs, p.hPa)
         baroOut?.apply { write(SessionCsv.baroLine(p)); newLine() }
         baroSum = 0.0; baroCount = 0; baroBucketStart = -1
     }
@@ -262,7 +276,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             val alt = s.track.lastOrNull()?.altM ?: Double.NaN
             TrackingState.update { it.copy(summary = s, currentAltM = alt) }
             val u = Units.fromPrefs(this@TrackingService)
-            val text = "${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
+            val text = "${LiveLabels.of(live.state)} · ${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text))
             handler.postDelayed(this, REFRESH_MS)
         }

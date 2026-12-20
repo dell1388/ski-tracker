@@ -1,5 +1,6 @@
 package dev.skitracker
 
+import dev.skitracker.core.LiveState as DetectedState
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,7 +20,20 @@ data class LiveState(
     val hasBarometer: Boolean = false,
     val hasAccelerometer: Boolean = false,
     val rawLogging: Boolean = false,
+    val liveState: DetectedState = DetectedState.UNKNOWN,
 )
+
+object LiveLabels {
+    fun of(s: DetectedState): String = when (s) {
+        DetectedState.UNKNOWN -> "Starting"
+        DetectedState.STILL -> "Stopped"
+        DetectedState.LIFT_LINE -> "Lift line"
+        DetectedState.LIFT -> "On lift"
+        DetectedState.SKIING -> "Skiing"
+        DetectedState.WALKING -> "Walking"
+        DetectedState.BREAK -> "Break"
+    }
+}
 
 object TrackingState {
     private val _state = MutableStateFlow(LiveState())

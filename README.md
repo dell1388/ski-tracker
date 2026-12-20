@@ -10,6 +10,16 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Trail matching**: runs snap to named OpenStreetMap downhill pistes (with difficulty), lifts to aerialways. A run that crosses trails reads "Upper Ridge → Lower Gulch". Piste data is fetched once per day from the Overpass API when you open it, then cached.
 - **Lift vs ski time**: ride time and queue time per lift, time skiing / on lifts / in line / other, and % of the day actually skiing.
 - **Season view** (July–June seasons): totals, best runs (fastest, most vertical, longest, biggest air, biggest day), top 5 by speed, and every named trail compared across days (fastest, quickest descent, each run listed).
+- **Sound cues** while recording, so you know what the app thinks without touching the phone (Tones / Voice / Off; preview on the home screen):
+  | Cue | Sound |
+  |---|---|
+  | Lift on / off | step up C5→G5 / step down G5→C5 |
+  | Ski start | 5 chromatic rising beeps, accelerating |
+  | Ski end | slow descending C6 G5 C5 |
+  | Walking | fast ba-ba-ba-bump, 700 Hz |
+  | Lift line (stopped > 30 s) | two low, quiet 262 Hz beeps |
+  | Break (walk → long stop → walk) | quiet low slide down |
+  Driven by a separate fast live detector (`LiveClassifier`: climb rate, speed, boot-stride impacts); a few seconds of lag. Final stats still come from the after-the-fact analysis. Thresholds are first guesses, to be tuned with raw logs.
 - GPX export.
 - **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats.
 
