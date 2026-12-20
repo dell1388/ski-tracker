@@ -7,6 +7,9 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Vertical** (per run and total), **distance**, **top speed**, **average speed** (moving time only).
 - **Time on runs vs lifts**, peak and base altitude.
 - **Jumps**: airtime from the accelerometer (freefall ≥ 0.2 s followed by a landing impact ≥ 1.6 g), landing g.
+- **Trail matching**: runs snap to named OpenStreetMap downhill pistes (with difficulty), lifts to aerialways. A run that crosses trails reads "Upper Ridge → Lower Gulch". Piste data is fetched once per day from the Overpass API when you open it, then cached.
+- **Lift vs ski time**: ride time and queue time per lift, time skiing / on lifts / in line / other, and % of the day actually skiing.
+- **Season view** (July–June seasons): totals, best runs (fastest, most vertical, longest, biggest air, biggest day), top 5 by speed, and every named trail compared across days (fastest, quickest descent, each run listed).
 - GPX export.
 
 ## How
@@ -21,7 +24,7 @@ No barometer → falls back to median-filtered GPS altitude.
 Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`); summaries are recomputed on load, so analyzer improvements apply to old days.
 
 ## Layout
-- `core/` – pure Kotlin analytics (`SkiAnalyzer`, `AirtimeDetector`, CSV/GPX). Unit-tested against a simulated ski day (noise, weather drift, GPS speed glitch, injected jumps).
+- `core/` – pure Kotlin analytics (`SkiAnalyzer`, `AirtimeDetector`, `TrailMatcher`, `Overpass`, `Season`, CSV/GPX). Unit-tested against a simulated ski day (noise, weather drift, GPS speed glitch, injected jumps).
 - `app/` – Compose UI + foreground recording service (screen-off OK, partial wake lock).
 
 ## Build

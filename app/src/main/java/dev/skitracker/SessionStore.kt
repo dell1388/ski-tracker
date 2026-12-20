@@ -26,6 +26,8 @@ object SessionStore {
 
     private fun root(ctx: Context) = File(ctx.filesDir, "sessions").apply { mkdirs() }
 
+    fun dir(ctx: Context, id: String): File = File(root(ctx), id)
+
     fun newSessionDir(ctx: Context, startMs: Long): File =
         File(root(ctx), startMs.toString()).apply { mkdirs() }
 

@@ -32,6 +32,8 @@ object SkiAnalyzer {
         val minLiftClimbMps: Double = 0.3,
         val offsetHalfWindowMs: Long = 10 * 60_000L,
         val offsetGridMs: Long = 60_000L,
+        /** A gap before a lift longer than this is a break (lunch), not a queue. */
+        val maxWaitS: Double = 30 * 60.0,
     )
 
     fun analyze(
@@ -52,8 +54,15 @@ object SkiAnalyzer {
             TrackPoint(fixes[i].tMs, fixes[i].lat, fixes[i].lon, alts[i], speeds[i])
         }
 
-        val legs = segment(track, cfg).mapNotNull { (a, b) -> buildLeg(track, a, b, jumps, cfg) }
+        val legs = withWaits(segment(track, cfg).mapNotNull { (a, b) -> buildLeg(track, a, b, jumps, cfg) }, cfg)
         return SessionSummary(fixes.first().tMs, fixes.last().tMs, legs, track, source)
+    }
+
+    /** Queue time = gap between the previous leg's end and the lift's trimmed start. */
+    private fun withWaits(legs: List<Leg>, cfg: Config): List<Leg> = legs.mapIndexed { i, leg ->
+        if (leg.type != LegType.LIFT || i == 0) return@mapIndexed leg
+        val gap = (leg.startMs - legs[i - 1].endMs) / 1000.0
+        if (gap in 0.0..cfg.maxWaitS) leg.copy(waitS = gap) else leg
     }
 
     // ---- speed ---------------------------------------------------------------------------

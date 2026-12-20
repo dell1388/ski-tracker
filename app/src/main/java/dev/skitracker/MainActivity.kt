@@ -1,7 +1,6 @@
 package dev.skitracker
 
 import android.Manifest
-import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
@@ -23,7 +22,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -50,7 +48,6 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -75,6 +72,7 @@ private fun App() {
     val live by TrackingState.state.collectAsStateWithLifecycle()
     var units by remember { mutableStateOf(Units.fromPrefs(ctx)) }
     var openId by remember { mutableStateOf<String?>(null) }
+    var showSeason by remember { mutableStateOf(false) }
     var listVersion by remember { mutableStateOf(0) }
 
     val permissions = buildList {
@@ -111,7 +109,11 @@ private fun App() {
                 BackHandler { openId = null }
                 DetailScreen(id, units, onBack = { openId = null }, onDeleted = { openId = null; listVersion++ })
             }
-            else -> HomeScreen(units, listVersion, onStart = ::start, onOpen = { openId = it })
+            showSeason -> {
+                BackHandler { showSeason = false }
+                SeasonScreen(units, onBack = { showSeason = false }, onOpenDay = { showSeason = false; openId = it })
+            }
+            else -> HomeScreen(units, listVersion, onStart = ::start, onOpen = { openId = it }, onSeason = { showSeason = true })
         }
     }
 }
@@ -158,7 +160,7 @@ private fun LiveScreen(live: LiveState, units: Units, onStop: () -> Unit) {
 // ---- home --------------------------------------------------------------------------------
 
 @Composable
-private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: (String) -> Unit) {
+private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: (String) -> Unit, onSeason: () -> Unit) {
     val ctx = LocalContext.current
     val sessions by produceState<List<Pair<String, SessionSummary>>?>(null, version) {
         value = withContext(Dispatchers.IO) { SessionStore.list(ctx).map { it to SessionStore.load(ctx, it) } }
@@ -166,6 +168,10 @@ private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: 
 
     Button(onClick = onStart, modifier = Modifier.fillMaxWidth().height(64.dp)) {
         Text("Start ski day", fontSize = 20.sp)
+    }
+    Spacer(Modifier.height(8.dp))
+    if (!sessions.isNullOrEmpty()) {
+        OutlinedButton(onClick = onSeason, modifier = Modifier.fillMaxWidth()) { Text("Season stats") }
     }
     Spacer(Modifier.height(16.dp))
     val list = sessions
@@ -191,105 +197,8 @@ private fun HomeScreen(units: Units, version: Int, onStart: () -> Unit, onOpen: 
     }
 }
 
-// ---- detail ------------------------------------------------------------------------------
-
 @Composable
-private fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit) {
-    val ctx = LocalContext.current
-    val summary by produceState<SessionSummary?>(null, id) {
-        value = withContext(Dispatchers.IO) { SessionStore.load(ctx, id) }
-    }
-    var confirmDelete by remember { mutableStateOf(false) }
-
-    val s = summary ?: run { Text("Loading…", color = Color.Gray); return }
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onBack) { Text("← Back") }
-                Text(SessionStore.title(s.startMs), fontWeight = FontWeight.SemiBold)
-            }
-        }
-        item {
-            StatGrid(
-                listOf(
-                    "Runs" to "${s.runCount}",
-                    "Vertical" to units.alt(s.totalVerticalM),
-                    "Top speed" to units.speed(s.topSpeedMps),
-                    "Avg speed" to units.speed(s.avgRunSpeedMps),
-                    "Distance" to units.dist(s.runDistanceM),
-                    "Lifts" to "${s.liftCount}",
-                    "On runs" to Units.duration(s.runTimeS),
-                    "On lifts" to Units.duration(s.liftTimeS),
-                    "Peak" to units.alt(s.maxAltM),
-                    "Base" to units.alt(s.minAltM),
-                    "Jumps" to "${s.jumpCount}",
-                    "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
-                ),
-            )
-        }
-        item {
-            Text(
-                "Altitude from ${if (s.altitudeSource.name == "BAROMETER") "barometer + GPS" else "GPS only"} · total ${Units.duration(s.totalTimeS)}",
-                color = Color.Gray, fontSize = 13.sp,
-            )
-        }
-        var runNo = 0
-        val legs = s.legs.map { leg -> if (leg.type == LegType.RUN) ++runNo to leg else 0 to leg }
-        items(legs) { (n, leg) ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    when (leg.type) {
-                        LegType.RUN -> {
-                            Text("Run $n", fontWeight = FontWeight.SemiBold)
-                            Text(
-                                "${units.alt(leg.verticalM)} down · ${units.dist(leg.distanceM)} · ${Units.duration(leg.durationS)}",
-                                fontSize = 14.sp,
-                            )
-                            Text(
-                                "top ${units.speed(leg.maxSpeedMps)} · avg ${units.speed(leg.avgSpeedMps)}" +
-                                    if (leg.jumps.isNotEmpty()) " · ${leg.jumps.size} jumps, best ${String.format("%.2f s", leg.jumps.maxOf { it.airtimeS })}" else "",
-                                color = Color.Gray, fontSize = 14.sp,
-                            )
-                        }
-                        else -> Text(
-                            "${if (leg.type == LegType.LIFT) "Lift" else "Climb"} · ${units.alt(leg.verticalM)} up · ${Units.duration(leg.durationS)}",
-                            color = Color.Gray, fontSize = 14.sp,
-                        )
-                    }
-                }
-            }
-        }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                OutlinedButton(onClick = {
-                    val uri = SessionStore.exportGpx(ctx, s)
-                    val send = Intent(Intent.ACTION_SEND)
-                        .setType("application/gpx+xml")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    ctx.startActivity(Intent.createChooser(send, "Export GPX"))
-                }) { Text("Export GPX") }
-                OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
-            }
-        }
-    }
-
-    if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete this day?") },
-            text = { Text("The recording is removed from the phone for good.") },
-            confirmButton = {
-                TextButton(onClick = { SessionStore.delete(ctx, id); confirmDelete = false; onDeleted() }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun StatGrid(stats: List<Pair<String, String>>) {
+internal fun StatGrid(stats: List<Pair<String, String>>) {
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         stats.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -42,6 +42,8 @@ data class Leg(
     val maxSpeedMps: Double,
     val movingS: Double,
     val jumps: List<Jump>,
+    /** Lifts only: queue time since the previous leg ended (0 for the day's first lift). */
+    val waitS: Double = 0.0,
 ) {
     val durationS: Double get() = (endMs - startMs) / 1000.0
     val verticalM: Double get() = kotlin.math.abs(startAltM - endAltM)
@@ -69,6 +71,14 @@ data class SessionSummary(
     val avgRunSpeedMps: Double get() = if (runMovingS > 0) runDistanceM / runMovingS else 0.0
     val runTimeS: Double get() = runs.sumOf { it.durationS }
     val liftTimeS: Double get() = lifts.sumOf { it.durationS }
+    /** Time queueing for lifts. */
+    val liftWaitS: Double get() = lifts.sumOf { it.waitS }
+    /** First leg start to last leg end: the skiing day without time in the car or lodge before/after. */
+    val activeS: Double get() = if (legs.isEmpty()) 0.0 else (legs.last().endMs - legs.first().startMs) / 1000.0
+    /** Everything else inside the active day: standing at the top, breaks, lunch. */
+    val otherS: Double get() = (activeS - runTimeS - liftTimeS - liftWaitS).coerceAtLeast(0.0)
+    /** Share of the active day spent actually skiing. */
+    val skiingFraction: Double get() = if (activeS > 0) runTimeS / activeS else 0.0
     val totalTimeS: Double get() = (endMs - startMs) / 1000.0
     val maxAltM: Double get() = track.maxOfOrNull { it.altM } ?: Double.NaN
     val minAltM: Double get() = track.minOfOrNull { it.altM } ?: Double.NaN

@@ -1,0 +1,189 @@
+package dev.skitracker
+
+import android.content.Intent
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Card
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.skitracker.core.DayRecord
+import dev.skitracker.core.LegType
+import dev.skitracker.core.TrailMatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.roundToInt
+
+private sealed interface TrailState {
+    data object Loading : TrailState
+    data object Done : TrailState
+    data class Failed(val why: String) : TrailState
+}
+
+@Composable
+internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit) {
+    val ctx = LocalContext.current
+    var day by remember(id) { mutableStateOf<DayRecord?>(null) }
+    var trailState by remember(id) { mutableStateOf<TrailState>(TrailState.Loading) }
+    var attempt by remember(id) { mutableIntStateOf(0) }
+    var confirmDelete by remember { mutableStateOf(false) }
+
+    LaunchedEffect(id, attempt) {
+        val d = withContext(Dispatchers.IO) { PisteRepo.day(ctx, id) }
+        day = d
+        if (d.trails != null || d.summary.legs.isEmpty()) { trailState = TrailState.Done; return@LaunchedEffect }
+        trailState = TrailState.Loading
+        val r = withContext(Dispatchers.IO) { PisteRepo.fetch(ctx, id, d.summary) }
+        r.onSuccess { pistes ->
+            day = d.copy(trails = withContext(Dispatchers.Default) { TrailMatcher.match(d.summary, pistes) })
+            trailState = TrailState.Done
+        }.onFailure { trailState = TrailState.Failed(it.message ?: "No connection") }
+    }
+
+    val rec = day ?: run { Text("Loading…", color = Color.Gray); return }
+    val s = rec.summary
+
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = onBack) { Text("← Back") }
+                Text(SessionStore.title(s.startMs), fontWeight = FontWeight.SemiBold)
+            }
+        }
+        item {
+            StatGrid(
+                listOf(
+                    "Runs" to "${s.runCount}",
+                    "Vertical" to units.alt(s.totalVerticalM),
+                    "Top speed" to units.speed(s.topSpeedMps),
+                    "Avg speed" to units.speed(s.avgRunSpeedMps),
+                    "Distance" to units.dist(s.runDistanceM),
+                    "Lifts" to "${s.liftCount}",
+                    "Peak" to units.alt(s.maxAltM),
+                    "Base" to units.alt(s.minAltM),
+                    "Jumps" to "${s.jumpCount}",
+                    "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
+                ),
+            )
+        }
+        item { TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, s.otherS, s.skiingFraction) }
+        item {
+            val trailText = when (val t = trailState) {
+                TrailState.Loading -> "Matching trails on OpenStreetMap…"
+                TrailState.Done -> if (rec.trails?.any { it != null } == true) "Trail names from OpenStreetMap" else "No mapped trails here"
+                is TrailState.Failed -> "Couldn't get trail names: ${t.why}"
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "Altitude from ${if (s.altitudeSource.name == "BAROMETER") "barometer + GPS" else "GPS only"} · $trailText",
+                    color = Color.Gray, fontSize = 13.sp, modifier = Modifier.weight(1f),
+                )
+                if (trailState is TrailState.Failed) TextButton(onClick = { attempt++ }) { Text("Retry") }
+            }
+        }
+
+        var runNo = 0
+        val legs = s.legs.mapIndexed { i, leg -> Triple(if (leg.type == LegType.RUN) ++runNo else 0, leg, rec.trails?.getOrNull(i)) }
+        items(legs) { (n, leg, trails) ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    when (leg.type) {
+                        LegType.RUN -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                trails?.primary?.detail?.let { Text("● ", color = difficultyColor(it)) }
+                                Text("Run $n" + (trails?.label?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
+                            }
+                            Text(
+                                "${units.alt(leg.verticalM)} down · ${units.dist(leg.distanceM)} · ${Units.duration(leg.durationS)}",
+                                fontSize = 14.sp,
+                            )
+                            Text(
+                                "top ${units.speed(leg.maxSpeedMps)} · avg ${units.speed(leg.avgSpeedMps)}" +
+                                    if (leg.jumps.isNotEmpty()) " · ${leg.jumps.size} jumps, best ${String.format("%.2f s", leg.jumps.maxOf { it.airtimeS })}" else "",
+                                color = Color.Gray, fontSize = 14.sp,
+                            )
+                        }
+                        LegType.LIFT -> Text(
+                            "${trails?.label ?: "Lift"} · ${units.alt(leg.verticalM)} up · ride ${Units.duration(leg.durationS)}" +
+                                if (leg.waitS > 0) " · wait ${Units.duration(leg.waitS)}" else "",
+                            color = Color.Gray, fontSize = 14.sp,
+                        )
+                        LegType.CLIMB -> Text(
+                            "Climb · ${units.alt(leg.verticalM)} up · ${Units.duration(leg.durationS)}",
+                            color = Color.Gray, fontSize = 14.sp,
+                        )
+                    }
+                }
+            }
+        }
+        item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = {
+                    val uri = SessionStore.exportGpx(ctx, s)
+                    val send = Intent(Intent.ACTION_SEND)
+                        .setType("application/gpx+xml")
+                        .putExtra(Intent.EXTRA_STREAM, uri)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(Intent.createChooser(send, "Export GPX"))
+                }) { Text("Export GPX") }
+                OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+            }
+        }
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete this day?") },
+            text = { Text("The recording is removed from the phone for good.") },
+            confirmButton = {
+                TextButton(onClick = { SessionStore.delete(ctx, id); confirmDelete = false; onDeleted() }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
+    }
+}
+
+/** Where the day went: skiing, riding, queueing, everything else. */
+@Composable
+internal fun TimeSplit(runS: Double, liftS: Double, waitS: Double, otherS: Double, skiingFraction: Double) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Skiing ${(skiingFraction * 100).roundToInt()}% of the day", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Skiing ${Units.duration(runS)} · on lifts ${Units.duration(liftS)} · in line ${Units.duration(waitS)} · other ${Units.duration(otherS)}",
+                color = Color.Gray, fontSize = 14.sp,
+            )
+        }
+    }
+}
+
+internal fun difficultyColor(d: String): Color = when (d.lowercase()) {
+    "novice", "easy" -> Color(0xFF43A047)
+    "intermediate" -> Color(0xFF1E88E5)
+    "advanced" -> Color(0xFFE0E0E0) // black diamond; light so it shows on the dark theme
+    "expert", "extreme" -> Color(0xFFFF5252)
+    "freeride" -> Color(0xFFFFA726)
+    else -> Color.Gray
+}
