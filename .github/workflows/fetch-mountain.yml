@@ -1,19 +1,30 @@
 name: Fetch mountain data
-# Runs tools/fetch_mountain.py (OpenStreetMap lifts/trails + USGS elevations) and uploads mountain.json.
+# Runs tools/fetch_mountain.py (OpenStreetMap lifts/trails + USGS elevations) and pushes the result
+# to the mountain-data branch as <name>.json, plus an artifact.
 on:
   workflow_dispatch:
     inputs:
       name: {description: "Ski area name", default: "Keystone"}
       bbox: {description: "south west north east", default: "39.555 -105.99 39.62 -105.89"}
 permissions:
-  contents: read
+  contents: write
 jobs:
   fetch:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 tools/fetch_mountain.py "${{ inputs.name }}" ${{ inputs.bbox }} mountain.json
-      - uses: actions/upload-artifact@v4
-        with:
-          name: mountain
-          path: mountain.json
+      - env:
+          NAME: ${{ inputs.name }}
+          BBOX: ${{ inputs.bbox }}
+        run: |
+          set -e
+          FILE="$(echo "$NAME" | tr -cd 'A-Za-z0-9_-' | tr 'A-Z' 'a-z').json"
+          python3 tools/fetch_mountain.py "$NAME" $BBOX "/tmp/$FILE"
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git checkout --orphan mountain-data
+          git rm -rfq .
+          cp "/tmp/$FILE" "$FILE"
+          git add "$FILE"
+          git commit -qm "Mountain data: $NAME"
+          git push -f origin mountain-data
