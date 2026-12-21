@@ -144,7 +144,11 @@ fun LineChart(
         } else {
             drawPath(path(points), Palette.other, style = Stroke(width = 1.dp.toPx()))
             for ((a, b, c) in segments) {
-                val seg = points.filter { it.x in a..b }
+                // Include the neighbouring point on each side so a thinned series still reaches the edges.
+                val first = points.indexOfFirst { it.x >= a }
+                val last = points.indexOfLast { it.x <= b }
+                if (first < 0 || last < first) continue
+                val seg = points.subList(maxOf(0, first - 1), minOf(points.size, last + 2))
                 if (seg.size >= 2) drawPath(path(seg), c, style = stroke)
             }
         }
@@ -175,7 +179,10 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null) {
             fun o(p: ChartPoint) = Offset(ox + ((p.x - minX) * scale).toFloat(), size.height - oy - ((p.y - minY) * scale).toFloat())
 
             fun draw(from: Long, to: Long, color: Color, width: Float, dashed: Boolean = false) {
-                val seg = pts.filter { it.first.tMs in from..to }
+                val first = pts.indexOfFirst { it.first.tMs >= from }
+                val last = pts.indexOfLast { it.first.tMs <= to }
+                if (first < 0 || last < first) return
+                val seg = pts.subList(maxOf(0, first - 1), minOf(pts.size, last + 2))
                 if (seg.size < 2) return
                 val p = Path().apply {
                     moveTo(o(seg[0].second).x, o(seg[0].second).y)

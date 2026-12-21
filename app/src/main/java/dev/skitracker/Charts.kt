@@ -27,17 +27,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.skitracker.core.Insights
 import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.TrackPoint
 import kotlin.math.roundToInt
 
 /** Altitude over the day: runs in blue, lifts in amber, everything else grey. */
 @Composable
 fun AltitudeProfile(s: SessionSummary, units: Units, modifier: Modifier = Modifier) {
-    val pts = remember(s) {
-        val step = maxOf(1, s.track.size / 400)
-        s.track.filterIndexed { i, _ -> i % step == 0 }
-    }
+    val pts = remember(s) { Insights.thin(s.track, 500) { it.altM } }
+    val legPts = remember(s) { s.legs.map { it to Insights.legTrack(s, it) } }
     if (pts.size < 2) return
     val t0 = pts.first().tMs
     val t1 = pts.last().tMs
@@ -56,8 +56,7 @@ fun AltitudeProfile(s: SessionSummary, units: Units, modifier: Modifier = Modifi
                 fun y(a: Double) = (size.height * (1 - (a - lo) / span)).toFloat()
                 val stroke = Stroke(width = 2.5.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
 
-                fun line(from: Long, to: Long, color: Color, width: Stroke) {
-                    val seg = pts.filter { it.tMs in from..to }
+                fun line(seg: List<TrackPoint>, color: Color, width: Stroke) {
                     if (seg.size < 2) return
                     val p = Path().apply {
                         moveTo(x(seg[0].tMs), y(seg[0].altM))
@@ -65,9 +64,9 @@ fun AltitudeProfile(s: SessionSummary, units: Units, modifier: Modifier = Modifi
                     }
                     drawPath(p, color, style = width)
                 }
-                line(t0, t1, Palette.other, Stroke(width = 1.5.dp.toPx()))
-                for (leg in s.legs) {
-                    line(leg.startMs, leg.endMs, if (leg.type == LegType.RUN) Palette.run else Palette.lift, stroke)
+                line(pts, Palette.other, Stroke(width = 1.5.dp.toPx()))
+                for ((leg, seg) in legPts) {
+                    line(seg, if (leg.type == LegType.RUN) Palette.run else Palette.lift, stroke)
                 }
                 drawLine(Palette.other.copy(alpha = 0.4f), Offset(0f, size.height), Offset(size.width, size.height))
             }

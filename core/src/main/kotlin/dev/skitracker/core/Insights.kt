@@ -26,6 +26,40 @@ data class ChartPoint(val x: Double, val y: Double)
 object Insights {
     const val PITCH_WINDOW_M = 60.0
 
+    /**
+     * Thins [pts] to about [maxPoints] for drawing, keeping the first and last point and the
+     * lowest and highest [value] in every bucket, so peaks and valleys survive.
+     */
+    fun <T> thin(pts: List<T>, maxPoints: Int, value: (T) -> Double): List<T> {
+        if (pts.size <= maxPoints || maxPoints < 4) return pts
+        val bucket = (pts.size + maxPoints / 2 - 1) / (maxPoints / 2)
+        val out = ArrayList<T>(maxPoints + 2)
+        out += pts.first()
+        var i = 1
+        while (i < pts.size - 1) {
+            val end = minOf(i + bucket, pts.size - 1)
+            var lo = i; var hi = i
+            for (j in i until end) {
+                if (value(pts[j]) < value(pts[lo])) lo = j
+                if (value(pts[j]) > value(pts[hi])) hi = j
+            }
+            if (lo == hi) out += pts[lo] else { out += pts[minOf(lo, hi)]; out += pts[maxOf(lo, hi)] }
+            i = end
+        }
+        out += pts.last()
+        return out
+    }
+
+    /** The track points inside [leg], from the full-resolution track, thinned for drawing. */
+    fun legTrack(s: SessionSummary, leg: Leg, maxPoints: Int = 120, value: (TrackPoint) -> Double = { it.altM }): List<TrackPoint> {
+        val tr = s.track
+        var a = tr.binarySearchBy(leg.startMs) { it.tMs }.let { if (it < 0) -it - 1 else it }
+        var b = tr.binarySearchBy(leg.endMs) { it.tMs }.let { if (it < 0) -it - 2 else it }
+        a = a.coerceIn(0, tr.size); b = b.coerceIn(-1, tr.size - 1)
+        if (b < a) return emptyList()
+        return thin(tr.subList(a, b + 1), maxPoints, value)
+    }
+
     fun runs(s: SessionSummary): List<RunInsight> {
         var n = 0
         return s.legs.filter { it.type == LegType.RUN }.map { leg ->
@@ -93,10 +127,8 @@ object Insights {
     }
 
     /** Speed over time, thinned to about [maxPoints]: x = time (ms), y = m/s. */
-    fun speedSeries(s: SessionSummary, maxPoints: Int = 600): List<ChartPoint> {
-        val step = maxOf(1, s.track.size / maxPoints)
-        return s.track.filterIndexed { i, _ -> i % step == 0 }.map { ChartPoint(it.tMs.toDouble(), it.speedMps) }
-    }
+    fun speedSeries(s: SessionSummary, maxPoints: Int = 600): List<ChartPoint> =
+        thin(s.track, maxPoints) { it.speedMps }.map { ChartPoint(it.tMs.toDouble(), it.speedMps) }
 
     /** Altitude and speed against distance down one run: x = metres from the top. */
     fun runProfile(s: SessionSummary, leg: Leg): Pair<List<ChartPoint>, List<ChartPoint>> {

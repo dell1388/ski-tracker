@@ -84,3 +84,31 @@ class DemoAndInsightsTest {
         assertEquals(30.0, Insights.steepest(pts), 1.0)
     }
 }
+
+class ThinTest {
+    @Test
+    fun keepsPeaksAndValleys() {
+        // A sawtooth with sharp one-sample peaks that plain every-Nth sampling would miss.
+        val v = (0 until 10_000).map { i -> if (i % 137 == 68) 100.0 else if (i % 137 == 0) -100.0 else (i % 7).toDouble() }
+        val t = Insights.thin(v, 400) { it }
+        assertTrue(t.size <= 410, "size ${t.size}")
+        assertEquals(100.0, t.max())
+        assertEquals(-100.0, t.min())
+        assertEquals(v.first(), t.first()); assertEquals(v.last(), t.last())
+    }
+
+    @Test
+    fun legTrackReachesTheLegEnds() {
+        val start = java.time.ZonedDateTime.of(2026, 12, 19, 9, 0, 0, 0, ZoneId.of("America/Denver")).toInstant().toEpochMilli()
+        val d = DemoData.generateDay(start, seed = 5)
+        val s = SkiAnalyzer.analyze(d.gps, d.baro, d.jumps)
+        for (leg in s.legs) {
+            val pts = Insights.legTrack(s, leg)
+            assertTrue(pts.size >= 2)
+            assertTrue(pts.first().tMs - leg.startMs in 0..1500 && leg.endMs - pts.last().tMs in 0..1500)
+            val full = s.track.filter { it.tMs in leg.startMs..leg.endMs }
+            assertEquals(full.maxOf { it.altM }, pts.maxOf { it.altM })
+            assertEquals(full.minOf { it.altM }, pts.minOf { it.altM })
+        }
+    }
+}
