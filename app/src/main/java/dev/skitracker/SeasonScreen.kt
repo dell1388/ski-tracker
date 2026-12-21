@@ -1,5 +1,6 @@
 package dev.skitracker
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -41,7 +42,13 @@ private val shortDate = SimpleDateFormat("MMM d", Locale.getDefault())
 private fun day(ms: Long) = shortDate.format(Date(ms))
 
 @Composable
-internal fun SeasonScreen(units: Units, onBack: (() -> Unit)?, onOpenDay: (String) -> Unit) {
+internal fun SeasonScreen(
+    units: Units,
+    onBack: (() -> Unit)?,
+    onOpenDay: (String) -> Unit,
+    runs: SeasonRunsState = remember { SeasonRunsState() },
+    onOpenRun: (String, Int) -> Unit = { d, _ -> onOpenDay(d) },
+) {
     val ctx = LocalContext.current
     // Trail names come from each day's cached OpenStreetMap data (fetched when the day is opened).
     val seasons by produceState<List<SeasonSummary>?>(null) {
@@ -51,6 +58,11 @@ internal fun SeasonScreen(units: Units, onBack: (() -> Unit)?, onOpenDay: (Strin
     var openTrail by remember { mutableStateOf<String?>(null) }
 
     val list = seasons
+    if (runs.open && !list.isNullOrEmpty()) {
+        BackHandler { runs.open = false }
+        SeasonRuns(list[pick.coerceIn(0, list.size - 1)], units, runs, onOpenRun)
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) TextButton(onClick = onBack) { Text("← Back") }
         Text("Season", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -101,6 +113,15 @@ internal fun SeasonScreen(units: Units, onBack: (() -> Unit)?, onOpenDay: (Strin
                         val tops = s.days.map { it.summary.topSpeedMps }
                         BarChart(tops, s.days.map { day(it.summary.startMs) }, Palette.warn, { units.speedShort(it) },
                             highlight = tops.indexOf(tops.max()))
+                    }
+                }
+
+                item {
+                    Card(Modifier.fillMaxWidth().clickable { runs.open = true }) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("All ${s.runCount} runs →", fontWeight = FontWeight.SemiBold)
+                            Text("Sort and filter every run, with your best on each trail", color = Color.Gray, fontSize = 14.sp)
+                        }
                     }
                 }
 
@@ -190,6 +211,43 @@ private fun TrailCard(t: TrailHistory, units: Units, expanded: Boolean, onToggle
                     )
                 }
             }
+        }
+    }
+}
+
+/** Open state and choices for the season-wide run list. */
+@androidx.compose.runtime.Stable
+class SeasonRunsState {
+    var open by mutableStateOf(false)
+    val list = RunListState()
+}
+
+/** Every run of the season: sort, filter (grade, trail, jumps, area, date, trail bests). */
+@Composable
+private fun SeasonRuns(s: SeasonSummary, units: Units, state: SeasonRunsState, onOpenRun: (String, Int) -> Unit) {
+    val st = state.list
+    val items = remember(s) { s.days.flatMap { dev.skitracker.core.RunQuery.fromDay(it, it.area) } }
+    val bests = remember(items) { dev.skitracker.core.RunQuery.trailBests(items) }
+    val grades = remember(items) { items.map { it.grade }.distinct().sortedBy { it.ordinal } }
+    val areas = remember(items) { items.mapNotNull { it.area }.distinct().sorted() }
+    val shown = remember(items, st.filter, st.sort, st.reversed) {
+        dev.skitracker.core.RunQuery.apply(items, st.filter, st.sort, st.reversed, bests)
+    }
+    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onClick = { state.open = false }) { Text("← Season") }
+                Text("Runs · ${shown.size} of ${items.size}", fontWeight = FontWeight.SemiBold)
+            }
+        }
+        item { RunControls(st, grades, areas, withDates = true, withBests = true) }
+        if (st.table) {
+            item { RunTable(shown, st, units, bests, withDay = true) { onOpenRun(it.dayId, it.no) } }
+        } else {
+            items(shown, key = { "${it.dayId}/${it.no}" }) { r ->
+                RunCard(r, units, bests[r], withDay = true) { onOpenRun(r.dayId, r.no) }
+            }
+            if (shown.isEmpty()) item { Text("No runs match.", color = Color.Gray, fontSize = 14.sp) }
         }
     }
 }

@@ -4,7 +4,13 @@ import java.time.Instant
 import java.time.ZoneId
 
 /** One recorded day plus its trail matches (null when pistes weren't fetched for it). */
-data class DayRecord(val id: String, val summary: SessionSummary, val trails: List<LegTrails?>? = null)
+data class DayRecord(
+    val id: String,
+    val summary: SessionSummary,
+    val trails: List<LegTrails?>? = null,
+    /** Ski area name, from the cached map data. */
+    val area: String? = null,
+)
 
 /** A single run, located in the season. */
 data class RunRef(

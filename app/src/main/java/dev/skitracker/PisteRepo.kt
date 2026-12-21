@@ -49,7 +49,13 @@ object PisteRepo {
 
     fun day(ctx: Context, id: String): DayRecord {
         val s = SessionStore.load(ctx, id)
-        val trails = cached(ctx, id)?.let { TrailMatcher.match(s, it) }
-        return DayRecord(id, s, trails)
+        val text = file(ctx, id).takeIf { it.exists() }?.readText()
+        val pistes = text?.let { runCatching { Overpass.parse(it) }.getOrNull() }
+        val trails = pistes?.let { TrailMatcher.match(s, it) }
+        return DayRecord(id, s, trails, text?.let { Overpass.areaName(it) })
     }
+
+    /** Ski area name from the cached map data, if any. */
+    fun area(ctx: Context, id: String): String? =
+        file(ctx, id).takeIf { it.exists() }?.let { runCatching { Overpass.areaName(it.readText()) }.getOrNull() }
 }

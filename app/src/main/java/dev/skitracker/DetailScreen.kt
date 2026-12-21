@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import dev.skitracker.core.DayRecord
 import dev.skitracker.core.Insights
 import dev.skitracker.core.LegType
+import dev.skitracker.core.RunQuery
 import dev.skitracker.core.TrailMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -45,7 +46,7 @@ private sealed interface TrailState {
 }
 
 @Composable
-internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit) {
+internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null) {
     val ctx = LocalContext.current
     var day by remember(id) { mutableStateOf<DayRecord?>(null) }
     var trailState by remember(id) { mutableStateOf<TrailState>(TrailState.Loading) }
@@ -59,7 +60,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         trailState = TrailState.Loading
         val r = withContext(Dispatchers.IO) { PisteRepo.fetch(ctx, id, d.summary) }
         r.onSuccess { pistes ->
-            day = d.copy(trails = withContext(Dispatchers.Default) { TrailMatcher.match(d.summary, pistes) })
+            day = d.copy(trails = withContext(Dispatchers.Default) { TrailMatcher.match(d.summary, pistes) }, area = withContext(Dispatchers.IO) { PisteRepo.area(ctx, id) })
             trailState = TrailState.Done
         }.onFailure { trailState = TrailState.Failed(it.message ?: "No connection") }
     }
@@ -68,7 +69,12 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
     val s = rec.summary
     val runs = remember(s) { Insights.runs(s) }
     val highlights = remember(s) { Insights.highlights(s, runs) }
-    var openRun by remember(id) { mutableStateOf<Int?>(null) }
+    var openRun by remember(id) { mutableStateOf(initialRun) }
+    val items = remember(rec) { RunQuery.fromDay(rec, rec.area) }
+    val bests = remember(items) { RunQuery.trailBests(items) }
+    val st = remember(id) { RunListState() }
+    val grades = remember(items) { items.map { it.grade }.distinct().sortedBy { it.ordinal } }
+    val shown = remember(items, st.filter, st.sort, st.reversed) { RunQuery.apply(items, st.filter, st.sort, st.reversed, bests) }
 
     openRun?.let { no ->
         val r = runs.firstOrNull { it.no == no }
@@ -111,7 +117,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         item { RunComparison(runs, units) }
         item { SpeedSpread(s, units) }
         item { VerticalByHour(s, units) }
-        item { Text("Runs and lifts", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
+        item { Text(if (st.liftsVisible) "Runs and lifts" else "Runs · ${shown.size} of ${items.size}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
         item {
             val trailText = when (val t = trailState) {
                 TrailState.Loading -> "Matching trails on OpenStreetMap…"
@@ -127,36 +133,34 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
             }
         }
 
-        var runNo = 0
-        val legs = s.legs.mapIndexed { i, leg -> Triple(if (leg.type == LegType.RUN) ++runNo else 0, leg, rec.trails?.getOrNull(i)) }
-        items(legs) { (n, leg, trails) ->
-            Card(Modifier.fillMaxWidth().clickable(enabled = leg.type == LegType.RUN) { openRun = n }) {
-                Column(Modifier.padding(12.dp)) {
-                    when (leg.type) {
-                        LegType.RUN -> {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                trails?.primary?.detail?.let { Text("● ", color = difficultyColor(it)) }
-                                Text("Run $n" + (trails?.label?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
-                            }
-                            Text(
-                                "${units.alt(leg.verticalM)} down · ${units.dist(leg.distanceM)} · ${Units.duration(leg.durationS)}",
-                                fontSize = 14.sp,
+        if (items.isNotEmpty()) item { RunControls(st, grades, withLifts = true) }
+        if (st.table) {
+            item { RunTable(shown, st, units, bests, withDay = false) { openRun = it.no } }
+        } else if (!st.liftsVisible) {
+            items(shown, key = { it.no }) { r -> RunCard(r, units, bests[r], withDay = false) { openRun = r.no } }
+            if (shown.isEmpty()) item { Text("No runs match.", color = Color.Gray, fontSize = 14.sp) }
+        } else {
+            var runNo = 0
+            val legs = s.legs.mapIndexed { i, leg -> Triple(if (leg.type == LegType.RUN) ++runNo else 0, leg, rec.trails?.getOrNull(i)) }
+            items(legs) { (n, leg, trails) ->
+                if (leg.type == LegType.RUN) {
+                    val r = items.firstOrNull { it.no == n }
+                    if (r != null) RunCard(r, units, bests[r], withDay = false) { openRun = n }
+                    return@items
+                }
+                Card(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(12.dp)) {
+                        when (leg.type) {
+                            LegType.LIFT -> Text(
+                                "${trails?.label ?: "Lift"} · ${units.alt(leg.verticalM)} up · ride ${Units.duration(leg.durationS)}" +
+                                    if (leg.waitS > 0) " · wait ${Units.duration(leg.waitS)}" else "",
+                                color = Color.Gray, fontSize = 14.sp,
                             )
-                            Text(
-                                "top ${units.speed(leg.maxSpeedMps)} · avg ${units.speed(leg.avgSpeedMps)}" +
-                                    if (leg.jumps.isNotEmpty()) " · ${leg.jumps.size} jumps, best ${String.format("%.2f s", leg.jumps.maxOf { it.airtimeS })}" else "",
+                            else -> Text(
+                                "Climb · ${units.alt(leg.verticalM)} up · ${Units.duration(leg.durationS)}",
                                 color = Color.Gray, fontSize = 14.sp,
                             )
                         }
-                        LegType.LIFT -> Text(
-                            "${trails?.label ?: "Lift"} · ${units.alt(leg.verticalM)} up · ride ${Units.duration(leg.durationS)}" +
-                                if (leg.waitS > 0) " · wait ${Units.duration(leg.waitS)}" else "",
-                            color = Color.Gray, fontSize = 14.sp,
-                        )
-                        LegType.CLIMB -> Text(
-                            "Climb · ${units.alt(leg.verticalM)} up · ${Units.duration(leg.durationS)}",
-                            color = Color.Gray, fontSize = 14.sp,
-                        )
                     }
                 }
             }

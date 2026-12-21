@@ -40,7 +40,9 @@ object Overpass {
             "way[\"piste:type\"=\"downhill\"]($box);" +
             "relation[\"piste:type\"=\"downhill\"]($box);" +
             "way[\"aerialway\"]($box);" +
-            ");out geom;"
+            ");out geom;" +
+            // The ski area's name (tags only; its outline isn't needed).
+            "(way[\"landuse\"=\"winter_sports\"][\"name\"]($box);relation[\"landuse\"=\"winter_sports\"][\"name\"]($box););out tags;"
     }
 
     fun parse(json: String): List<Piste> {
@@ -78,6 +80,16 @@ object Overpass {
             }
         }
         return out
+    }
+
+    /** Ski area name: a landuse=winter_sports area in the answer, or the file's own "name". */
+    fun areaName(json: String): String? {
+        val root = runCatching { Json.parse(json) }.getOrNull() as? Map<*, *> ?: return null
+        val named = (root["elements"] as? List<*>).orEmpty().mapNotNull { e ->
+            val tags = (e as? Map<*, *>)?.get("tags") as? Map<*, *> ?: return@mapNotNull null
+            if (tags["landuse"] == "winter_sports") tags["name"] as? String else null
+        }
+        return named.firstOrNull() ?: root["name"] as? String
     }
 
     private val IGNORED_AERIALWAYS = setOf("pylon", "station", "goods", "zip_line")

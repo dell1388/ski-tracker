@@ -104,6 +104,9 @@ private fun App() {
     var units by remember { mutableStateOf(Units.fromPrefs(ctx)) }
     var tab by remember { mutableStateOf(Tab.RECORD) }
     var openId by remember { mutableStateOf<String?>(null) }
+    var openRunNo by remember { mutableStateOf<Int?>(null) }
+    // Season run list choices survive opening a day from it.
+    val seasonRuns = remember { SeasonRunsState() }
     var listVersion by remember { mutableIntStateOf(0) }
 
     val cloud by Cloud.status.collectAsStateWithLifecycle()
@@ -118,7 +121,7 @@ private fun App() {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; openId = null },
+                        onClick = { tab = t; openId = null; openRunNo = null },
                         icon = {
                             Icon(
                                 when (t) {
@@ -141,11 +144,11 @@ private fun App() {
             when {
                 id != null -> {
                     BackHandler { openId = null }
-                    DetailScreen(id, units, onBack = { openId = null }, onDeleted = { openId = null; listVersion++ })
+                    DetailScreen(id, units, onBack = { openId = null; openRunNo = null }, onDeleted = { openId = null; openRunNo = null; listVersion++ }, initialRun = openRunNo)
                 }
                 tab == Tab.RECORD -> if (live.recording) LiveScreen(live, units) else RecordTab(units, listVersion, onOpen = { openId = it })
                 tab == Tab.DAYS -> Column { DaysTab(units, listVersion, onOpen = { openId = it }) }
-                tab == Tab.SEASON -> Column { SeasonScreen(units, onBack = null, onOpenDay = { openId = it }) }
+                tab == Tab.SEASON -> Column { SeasonScreen(units, onBack = null, onOpenDay = { openId = it }, runs = seasonRuns, onOpenRun = { d, n -> openRunNo = n; openId = d }) }
                 tab == Tab.SETTINGS -> SettingsTab(units, onUnits = { units = it })
             }
         }
