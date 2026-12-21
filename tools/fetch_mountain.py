@@ -66,9 +66,11 @@ def main():
         body = urllib.parse.urlencode({"data": q}).encode()
         for url in OVERPASS:
             got = http(url, body, tries=3, fatal=False)
-            if got:
+            try:
                 raw = json.loads(got)
                 break
+            except (TypeError, ValueError):
+                print("not JSON from", url, (got or b"")[:200], file=sys.stderr)
         else:
             raise SystemExit("no Overpass server answered")
     ways = []
