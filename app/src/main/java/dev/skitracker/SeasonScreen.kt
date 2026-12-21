@@ -87,6 +87,23 @@ internal fun SeasonScreen(units: Units, onBack: (() -> Unit)?, onOpenDay: (Strin
                     TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, other, s.skiingFraction)
                 }
 
+                if (s.days.size > 1) item {
+                    ChartCard("Vertical by day") {
+                        BarChart(
+                            s.days.map { it.summary.totalVerticalM }, s.days.map { day(it.summary.startMs) },
+                            Palette.run, { units.altShort(it) },
+                            highlight = s.days.indexOf(s.bestDay),
+                        )
+                    }
+                }
+                if (s.days.size > 1) item {
+                    ChartCard("Top speed by day", units.speedUnit) {
+                        val tops = s.days.map { it.summary.topSpeedMps }
+                        BarChart(tops, s.days.map { day(it.summary.startMs) }, Palette.warn, { units.speedShort(it) },
+                            highlight = tops.indexOf(tops.max()))
+                    }
+                }
+
                 item { Header("Best runs") }
                 val bests = listOfNotNull(
                     s.fastestRun?.let { "Fastest" to it to units.speed(it.leg.maxSpeedMps) },
@@ -153,6 +170,13 @@ private fun TrailCard(t: TrailHistory, units: Units, expanded: Boolean, onToggle
                 color = Color.Gray, fontSize = 14.sp,
             )
             if (expanded) {
+                if (t.runs.size > 1) {
+                    Text("Time down, each run", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
+                    BarChart(
+                        t.runs.map { it.leg.durationS / 60 }, t.runs.map { day(it.dayStartMs) }, Palette.run,
+                        { String.format("%.1f", it) }, highlight = t.runs.indexOf(t.quickestDescent), height = 110,
+                    )
+                }
                 for (r in t.runs) {
                     val marks = buildList {
                         if (r === t.fastestTopSpeed) add("fastest")

@@ -1,6 +1,8 @@
 package dev.skitracker
 
 import android.content.Intent
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -29,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.skitracker.core.DayRecord
+import dev.skitracker.core.Insights
 import dev.skitracker.core.LegType
 import dev.skitracker.core.TrailMatcher
 import kotlinx.coroutines.Dispatchers
@@ -63,12 +66,25 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
 
     val rec = day ?: run { Text("Loading…", color = Color.Gray); return }
     val s = rec.summary
+    val runs = remember(s) { Insights.runs(s) }
+    val highlights = remember(s) { Insights.highlights(s, runs) }
+    var openRun by remember(id) { mutableStateOf<Int?>(null) }
+
+    openRun?.let { no ->
+        val r = runs.firstOrNull { it.no == no }
+        if (r != null) {
+            BackHandler { openRun = null }
+            val legIndex = s.legs.indexOf(r.leg)
+            RunScreen(s, r, rec.trails?.getOrNull(legIndex), units, onBack = { openRun = null })
+            return
+        }
+    }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("← Back") }
-                Text(SessionStore.title(s.startMs), fontWeight = FontWeight.SemiBold)
+                Text(SessionStore.title(s.startMs) + if (SessionStore.isDemo(ctx, id)) " · demo" else "", fontWeight = FontWeight.SemiBold)
             }
         }
         item {
@@ -89,6 +105,13 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         }
         item { AltitudeProfile(s, units) }
         item { TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, s.otherS, s.skiingFraction) }
+        item { Highlights(highlights) }
+        item { TrackMap(s) }
+        item { SpeedOverDay(s, units) }
+        item { RunComparison(runs, units) }
+        item { SpeedSpread(s, units) }
+        item { VerticalByHour(s, units) }
+        item { Text("Runs and lifts", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
         item {
             val trailText = when (val t = trailState) {
                 TrailState.Loading -> "Matching trails on OpenStreetMap…"
@@ -107,7 +130,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         var runNo = 0
         val legs = s.legs.mapIndexed { i, leg -> Triple(if (leg.type == LegType.RUN) ++runNo else 0, leg, rec.trails?.getOrNull(i)) }
         items(legs) { (n, leg, trails) ->
-            Card(Modifier.fillMaxWidth()) {
+            Card(Modifier.fillMaxWidth().clickable(enabled = leg.type == LegType.RUN) { openRun = n }) {
                 Column(Modifier.padding(12.dp)) {
                     when (leg.type) {
                         LegType.RUN -> {

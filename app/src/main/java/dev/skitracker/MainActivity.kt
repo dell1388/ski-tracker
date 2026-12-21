@@ -69,6 +69,7 @@ import dev.skitracker.core.Cue
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
@@ -106,8 +107,9 @@ private fun App() {
     var listVersion by remember { mutableIntStateOf(0) }
 
     val cloud by Cloud.status.collectAsStateWithLifecycle()
-    // Refresh lists when a recording ends or a sync restores days.
-    LaunchedEffect(live.recording, cloud.lastSyncMs) { if (!live.recording) listVersion++ }
+    val dataVersion by DataEvents.version.collectAsStateWithLifecycle()
+    // Refresh lists when a recording ends, a sync restores days, or demo days change.
+    LaunchedEffect(live.recording, cloud.lastSyncMs, dataVersion) { if (!live.recording) listVersion++ }
 
     Scaffold(
         containerColor = Palette.bg,
@@ -297,18 +299,21 @@ private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     val list = sessions
     when {
         list == null -> Text("Loading…", color = Palette.muted)
-        list.isEmpty() -> Text("No days yet. Start one from Record.", color = Palette.muted)
+        list.isEmpty() -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text("No days yet. Start one from Record, or add demo days to try the charts.", color = Palette.muted)
+            DemoCard()
+        }
         else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(list, key = { it.first }) { (id, s) -> DayCard(s, units) { onOpen(id) } }
+            items(list, key = { it.first }) { (id, s) -> DayCard(s, units, SessionStore.isDemo(ctx, id)) { onOpen(id) } }
         }
     }
 }
 
 @Composable
-private fun DayCard(s: SessionSummary, units: Units, onClick: () -> Unit) {
+private fun DayCard(s: SessionSummary, units: Units, demo: Boolean = false, onClick: () -> Unit) {
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(SessionStore.title(s.startMs), color = Palette.muted, fontSize = 13.sp)
+            Text(SessionStore.title(s.startMs) + if (demo) " · demo" else "", color = Palette.muted, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(units.alt(s.totalVerticalM), fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Text("  vertical", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
@@ -324,7 +329,7 @@ private fun DayCard(s: SessionSummary, units: Units, onClick: () -> Unit) {
 // ---- settings ----------------------------------------------------------------------------
 
 @Composable
-private fun SettingsTab(units: Units, onUnits: (Units) -> Unit) {
+private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: () -> Unit = {}) {
     val ctx = LocalContext.current
     val setup = rememberSetupStatus()
     var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
@@ -353,6 +358,7 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit) {
             }
         }
         SetupCard(setup)
+        DemoCard()
         Text("Ski Tracker $version", color = Palette.muted, fontSize = 12.sp)
     }
 }
@@ -433,4 +439,46 @@ private fun BackupCard() {
             st.message?.let { Text(it, color = Palette.muted, fontSize = 12.sp) }
         }
     }
+}
+
+/** Made-up days on a made-up mountain, to try the charts before real days exist. */
+@Composable
+private fun DemoCard(onChanged: () -> Unit = {}) {
+    val ctx = LocalContext.current
+    var busy by remember { mutableStateOf(false) }
+    var msg by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Demo data", fontWeight = FontWeight.SemiBold)
+            Text(
+                "Adds 5 made-up days at \"Demo Peak\" (lifts, named trails, lines, lunch, jumps) so you can try the charts. Marked demo and never uploaded.",
+                color = Palette.muted, fontSize = 13.sp,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = !busy, onClick = {
+                    busy = true; msg = "Generating…"
+                    scope.launch {
+                        val n = withContext(Dispatchers.Default) { SessionStore.addDemoSeason(ctx) }
+                        busy = false; msg = "Added $n demo days. See Days and Season."
+                        DataEvents.changed()
+                    }
+                }) { Text("Add demo days") }
+                TextButton(enabled = !busy, onClick = {
+                    scope.launch {
+                        val n = withContext(Dispatchers.IO) { SessionStore.removeDemos(ctx) }
+                        msg = "Removed $n demo days."
+                        DataEvents.changed()
+                    }
+                }) { Text("Remove demo days") }
+            }
+            msg?.let { Text(it, color = Palette.muted, fontSize = 12.sp) }
+        }
+    }
+}
+
+/** Bumps when days are added or removed outside a recording, so lists reload. */
+object DataEvents {
+    val version = kotlinx.coroutines.flow.MutableStateFlow(0)
+    fun changed() { version.value++ }
 }

@@ -124,7 +124,7 @@ object Cloud {
                     remote[d.getString("id")] = files.keys().asSequence().associateWith { files.getLong(it) }
                 }
                 val live = TrackingState.state.value.let { if (it.recording) it.sessionId else null }
-                val local = SessionStore.list(ctx).filter { it != live }
+                val local = SessionStore.list(ctx).filter { it != live && !SessionStore.isDemo(ctx, it) }
                 var up = 0
                 var down = 0
                 for (id in local) {

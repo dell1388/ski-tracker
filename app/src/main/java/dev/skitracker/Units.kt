@@ -18,6 +18,18 @@ class Units(val imperial: Boolean) {
         if (imperial) String.format(Locale.US, "%.1f mph", mps * 2.236936)
         else String.format(Locale.US, "%.1f km/h", mps * 3.6)
 
+    /** Compact number for chart labels, no unit. */
+    fun speedShort(mps: Double): String =
+        String.format(Locale.US, "%.0f", if (imperial) mps * 2.236936 else mps * 3.6)
+
+    fun altShort(m: Double): String {
+        val v = if (imperial) m * 3.28084 else m
+        return if (v >= 1000) String.format(Locale.US, "%.1fk", v / 1000) else String.format(Locale.US, "%d", v.roundToInt())
+    }
+
+    val speedUnit: String get() = if (imperial) "mph" else "km/h"
+    val altUnit: String get() = if (imperial) "ft" else "m"
+
     companion object {
         private const val PREFS = "settings"
         private const val KEY = "imperial"

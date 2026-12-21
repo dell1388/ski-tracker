@@ -1,0 +1,86 @@
+package dev.skitracker.core
+
+import java.time.ZoneId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+
+class DemoAndInsightsTest {
+    private val start = java.time.ZonedDateTime.of(2026, 12, 19, 9, 0, 0, 0, ZoneId.of("America/Denver")).toInstant().toEpochMilli()
+    private val day = DemoData.generateDay(start, seed = 3)
+    private val s = SkiAnalyzer.analyze(day.gps, day.baro, day.jumps)
+
+    @Test
+    fun demoDayLooksLikeASkiDay() {
+        assertTrue(day.gps.size in 6 * 3600..9 * 3600, "about a 7 h day, got ${day.gps.size} s")
+        assertTrue(s.runCount in 8..30, "runs ${s.runCount}")
+        assertTrue(s.liftCount >= s.runCount - 1, "lifts ${s.liftCount} vs runs ${s.runCount}")
+        assertTrue(s.totalVerticalM > 4000, "vertical ${s.totalVerticalM}")
+        assertTrue(s.topSpeedMps in 12.0..28.0, "top ${s.topSpeedMps}")
+        assertTrue(s.skiingFraction in 0.1..0.6, "skiing share ${s.skiingFraction}")
+        assertTrue(s.liftWaitS > 0)
+    }
+
+    @Test
+    fun demoTrailsMatch() {
+        val pistes = Overpass.parse(day.pistesJson)
+        assertEquals(4, pistes.count { it.kind == PisteKind.LIFT })
+        assertEquals(9, pistes.count { it.kind == PisteKind.RUN })
+        val m = TrailMatcher.match(s, pistes)
+        val runNames = s.legs.indices.filter { s.legs[it].type == LegType.RUN }.mapNotNull { m[it]?.primary?.name }
+        assertTrue(runNames.size >= s.runCount * 0.8, "matched ${runNames.size} of ${s.runCount} runs")
+        val liftNames = s.legs.indices.filter { s.legs[it].type == LegType.LIFT }.mapNotNull { m[it]?.label }
+        assertTrue("Gondola" in liftNames)
+    }
+
+    @Test
+    fun demoIsDeterministic() {
+        val again = DemoData.generateDay(start, seed = 3)
+        assertEquals(day.gps.size, again.gps.size)
+        assertEquals(day.gps.last(), again.gps.last())
+    }
+
+    @Test
+    fun seasonOfDemoDays() {
+        val days = DemoData.season(4, start)
+        assertEquals(4, days.size)
+        assertTrue(days.zipWithNext().all { (a, b) -> b.startMs - a.startMs == 4 * 86_400_000L })
+        val recs = days.map { d ->
+            val ss = SkiAnalyzer.analyze(d.gps, d.baro, d.jumps)
+            DayRecord(d.startMs.toString(), ss, TrailMatcher.match(ss, Overpass.parse(d.pistesJson)))
+        }
+        val season = Season.summarize("demo", recs)
+        assertTrue(season.trails.isNotEmpty() && season.trails.first().count >= 3, "trail history")
+    }
+
+    @Test
+    fun insights() {
+        val runs = Insights.runs(s)
+        assertEquals(s.runCount, runs.size)
+        for (r in runs) {
+            assertTrue(r.avgPitchDeg in 1.0..40.0, "avg pitch ${r.avgPitchDeg}")
+            assertTrue(r.steepestPitchDeg >= r.avgPitchDeg * 0.8, "steepest ${r.steepestPitchDeg} vs avg ${r.avgPitchDeg}")
+        }
+        val hist = Insights.speedHistogram(s)
+        val histS = hist.sumOf { it.y }
+        assertTrue(histS > s.runMovingS * 0.8 && histS <= s.runTimeS + 5, "histogram $histS vs moving ${s.runMovingS}")
+        val byHour = Insights.verticalByHour(s, ZoneId.of("America/Denver"))
+        assertEquals(9, byHour.first().x.toInt())
+        assertTrue(kotlin.math.abs(byHour.sumOf { it.y } - s.totalVerticalM) < s.totalVerticalM * 0.15)
+        assertTrue(Insights.highlights(s, runs, ZoneId.of("America/Denver")).any { it.startsWith("Fastest") })
+        val (alt, spd) = Insights.runProfile(s, s.runs.first())
+        assertTrue(alt.first().y > alt.last().y && spd.size == alt.size)
+        assertTrue(Insights.speedSeries(s, 500).size in 400..1000)
+    }
+
+    @Test
+    fun steepestOnAKnownSlope() {
+        // 100 m flat, then 100 m at 30°.
+        val pts = (0..200).map { i ->
+            val d = i.toDouble()
+            val alt = if (d <= 100) 1000.0 else 1000.0 - (d - 100) * kotlin.math.tan(Math.toRadians(30.0))
+            TrackPoint(i * 1000L, 46.0 + d / 111_320.0, 7.0, alt, 10.0)
+        }
+        assertEquals(30.0, Insights.steepest(pts), 1.0)
+    }
+}

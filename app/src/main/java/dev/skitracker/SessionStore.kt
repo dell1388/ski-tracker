@@ -50,6 +50,45 @@ object SessionStore {
         return s
     }
 
+    // ---- demo days ---------------------------------------------------------------------
+    private const val DEMO_MARK = "demo"
+
+    fun isDemo(ctx: Context, id: String): Boolean = File(dir(ctx, id), DEMO_MARK).exists()
+
+    /** Writes made-up days (see DemoData) as ordinary sessions, marked so they never upload. */
+    fun addDemoSeason(ctx: Context, days: Int = 5): Int {
+        val zone = java.time.ZoneId.systemDefault()
+        val last = java.time.LocalDate.now(zone).minusDays(1).atTime(9, 0).atZone(zone).toInstant().toEpochMilli()
+        var added = 0
+        for (d in dev.skitracker.core.DemoData.season(days, last, seed = (System.currentTimeMillis() / 1000 % 10_000).toInt())) {
+            val dir = dir(ctx, d.startMs.toString())
+            if (dir.exists()) continue
+            dir.mkdirs()
+            File(dir, GPS).bufferedWriter().use { w ->
+                w.write(SessionCsv.GPS_HEADER); w.newLine()
+                d.gps.forEach { w.write(SessionCsv.gpsLine(it)); w.newLine() }
+            }
+            File(dir, BARO).bufferedWriter().use { w ->
+                w.write(SessionCsv.BARO_HEADER); w.newLine()
+                d.baro.forEach { w.write(SessionCsv.baroLine(it)); w.newLine() }
+            }
+            File(dir, JUMPS).bufferedWriter().use { w ->
+                w.write(SessionCsv.JUMPS_HEADER); w.newLine()
+                d.jumps.forEach { w.write(SessionCsv.jumpLine(it)); w.newLine() }
+            }
+            File(dir, "pistes.json").writeText(d.pistesJson)
+            File(dir, DEMO_MARK).writeText("Made-up day for trying the charts. Never uploaded.\n")
+            added++
+        }
+        return added
+    }
+
+    fun removeDemos(ctx: Context): Int {
+        val ids = list(ctx).filter { isDemo(ctx, it) }
+        ids.forEach { delete(ctx, it) }
+        return ids.size
+    }
+
     fun invalidate(id: String) {
         cache.remove(id)
     }
