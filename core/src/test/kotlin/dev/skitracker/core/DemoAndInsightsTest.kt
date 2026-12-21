@@ -24,13 +24,27 @@ class DemoAndInsightsTest {
     @Test
     fun demoTrailsMatch() {
         val pistes = Overpass.parse(day.pistesJson)
-        assertEquals(4, pistes.count { it.kind == PisteKind.LIFT })
-        assertEquals(9, pistes.count { it.kind == PisteKind.RUN })
+        assertTrue(pistes.count { it.kind == PisteKind.LIFT } >= 10, "lifts")
+        assertTrue(pistes.count { it.kind == PisteKind.RUN } >= 100, "trails")
         val m = TrailMatcher.match(s, pistes)
         val runNames = s.legs.indices.filter { s.legs[it].type == LegType.RUN }.mapNotNull { m[it]?.primary?.name }
         assertTrue(runNames.size >= s.runCount * 0.8, "matched ${runNames.size} of ${s.runCount} runs")
         val liftNames = s.legs.indices.filter { s.legs[it].type == LegType.LIFT }.mapNotNull { m[it]?.label }
-        assertTrue("Gondola" in liftNames)
+        assertTrue(DemoData.startLiftName in liftNames, "start lift ${DemoData.startLiftName} in $liftNames")
+        println("DEMO lifts ridden: ${liftNames.toSet()}")
+        println("DEMO runs: ${runNames.size}/${s.runCount} matched, trails: ${runNames.toSet()}")
+    }
+
+    @Test
+    fun keystoneMountain() {
+        println("DEMO start ${DemoData.startLiftName}, usable ${DemoData.liftNames}, routes ${DemoData.routeCount}")
+        assertTrue(DemoData.liftNames.size >= 5, "usable lifts ${DemoData.liftNames}")
+        assertTrue(DemoData.routeCount >= 20, "routes ${DemoData.routeCount}")
+        // Every fix sits on the real mountain: inside the map box and between base and summit.
+        val alts = day.gps.map { it.altM }
+        assertTrue(day.gps.all { it.lat in 39.55..39.63 && it.lon in -106.0..-105.88 })
+        assertTrue(alts.min() > 2780 && alts.max() < 3830, "alt ${alts.min()}..${alts.max()}")
+        println("DEMO day: ${s.runCount} runs, ${s.liftCount} lifts, vertical ${s.totalVerticalM.toInt()} m, top ${"%.1f".format(s.topSpeedMps)} m/s, alt ${alts.min().toInt()}..${alts.max().toInt()}")
     }
 
     @Test

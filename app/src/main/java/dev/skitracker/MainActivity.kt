@@ -452,7 +452,7 @@ private fun DemoCard(onChanged: () -> Unit = {}) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Demo data", fontWeight = FontWeight.SemiBold)
             Text(
-                "Adds 5 made-up days at \"Demo Peak\" (lifts, named trails, lines, lunch, jumps) so you can try the charts. Marked demo and never uploaded.",
+                "Adds 5 made-up days at Keystone, Colorado, on its real lifts and trails (lines, lunch, stops, jumps) so you can try the charts. Marked demo and never uploaded. ${dev.skitracker.core.DemoData.ATTRIBUTION}",
                 color = Palette.muted, fontSize = 13.sp,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
