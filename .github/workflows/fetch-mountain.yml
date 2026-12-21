@@ -1,0 +1,19 @@
+name: Fetch mountain data
+# Runs tools/fetch_mountain.py (OpenStreetMap lifts/trails + USGS elevations) and uploads mountain.json.
+on:
+  workflow_dispatch:
+    inputs:
+      name: {description: "Ski area name", default: "Keystone"}
+      bbox: {description: "south west north east", default: "39.555 -105.99 39.62 -105.89"}
+permissions:
+  contents: read
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 tools/fetch_mountain.py "${{ inputs.name }}" ${{ inputs.bbox }} mountain.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mountain
+          path: mountain.json
