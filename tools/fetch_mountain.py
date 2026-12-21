@@ -13,8 +13,12 @@ import json, math, sys, time, urllib.parse, urllib.request
 
 SKIP_AERIAL = {"station", "pylon", "goods", "zip_line"}
 STEP_M = 25.0
+# Public Overpass servers listed on the OSM wiki; tried in turn when one is down.
+OVERPASS = ["https://overpass-api.de/api/interpreter",
+            "https://overpass.private.coffee/api/interpreter",
+            "https://overpass.kumi.systems/api/interpreter"]
 
-def http(url, data=None, tries=4):
+def http(url, data=None, tries=4, fatal=True):
     for k in range(tries):
         try:
             req = urllib.request.Request(url, data=data, headers={"User-Agent": "ski-tracker-demo-builder"})
@@ -23,7 +27,9 @@ def http(url, data=None, tries=4):
         except Exception as e:
             print("retry", url[:60], e, file=sys.stderr)
             time.sleep(5 * (k + 1))
-    raise SystemExit("failed: " + url[:80])
+    if fatal:
+        raise SystemExit("failed: " + url[:80])
+    return None
 
 def dist(a, b):
     k = 111320.0
@@ -57,7 +63,14 @@ def main():
         with open(sys.argv[7]) as f:
             raw = json.load(f)
     else:
-        raw = json.loads(http("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": q}).encode()))
+        body = urllib.parse.urlencode({"data": q}).encode()
+        for url in OVERPASS:
+            got = http(url, body, tries=3, fatal=False)
+            if got:
+                raw = json.loads(got)
+                break
+        else:
+            raise SystemExit("no Overpass server answered")
     ways = []
     for el in raw["elements"]:
         tags = el.get("tags", {})
