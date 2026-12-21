@@ -2,7 +2,10 @@
 """Fetch a real ski area's lifts and trails from OpenStreetMap (Overpass), add elevations from
 USGS NED 10 m (opentopodata.org), and write the Overpass-style JSON DemoData uses.
 
-    python3 tools/fetch_mountain.py Keystone 39.555 -105.99 39.62 -105.89 mountain.json
+    python3 tools/fetch_mountain.py Keystone 39.555 -105.99 39.62 -105.89 mountain.json [overpass.json]
+
+If overpass-api.de can't be reached, save the Overpass answer in a browser and pass it as the
+last argument; only the elevations are then fetched.
 
 Geometry is resampled to about every 25 m so the elevation profile is smooth.
 """
@@ -50,7 +53,11 @@ def main():
     name, s, w, n, e, out = sys.argv[1], *map(float, sys.argv[2:6]), sys.argv[6]
     box = f"{s},{w},{n},{e}"
     q = f'[out:json][timeout:90];(way["piste:type"="downhill"]({box});way["aerialway"]({box}););out geom;'
-    raw = json.loads(http("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": q}).encode()))
+    if len(sys.argv) > 7:
+        with open(sys.argv[7]) as f:
+            raw = json.load(f)
+    else:
+        raw = json.loads(http("https://overpass-api.de/api/interpreter", urllib.parse.urlencode({"data": q}).encode()))
     ways = []
     for el in raw["elements"]:
         tags = el.get("tags", {})
