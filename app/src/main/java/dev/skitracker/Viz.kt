@@ -157,61 +157,6 @@ fun LineChart(
 
 // ---- day charts --------------------------------------------------------------------------
 
-/** The day's track as a map (no tiles): runs blue and numbered, lifts amber dashed. */
-@Composable
-fun TrackMap(s: SessionSummary, highlight: Leg? = null) {
-    val pts = remember(s) {
-        val step = maxOf(1, s.track.size / 1500)
-        val sub = s.track.filterIndexed { i, _ -> i % step == 0 }
-        sub.zip(Insights.projected(sub))
-    }
-    if (pts.size < 2) return
-    val runs = remember(s) { s.legs.filter { it.type == LegType.RUN } }
-    ChartCard("Map", "${runs.size} runs") {
-        Canvas(Modifier.fillMaxWidth().aspectRatio(1.1f)) {
-            val xs = pts.map { it.second.x }
-            val ys = pts.map { it.second.y }
-            val minX = xs.min(); val maxX = xs.max(); val minY = ys.min(); val maxY = ys.max()
-            val pad = 14.dp.toPx()
-            val scale = minOf((size.width - 2 * pad) / (maxX - minX).coerceAtLeast(1.0), (size.height - 2 * pad) / (maxY - minY).coerceAtLeast(1.0)).toFloat()
-            val ox = (size.width - (maxX - minX).toFloat() * scale) / 2
-            val oy = (size.height - (maxY - minY).toFloat() * scale) / 2
-            fun o(p: ChartPoint) = Offset(ox + ((p.x - minX) * scale).toFloat(), size.height - oy - ((p.y - minY) * scale).toFloat())
-
-            fun draw(from: Long, to: Long, color: Color, width: Float, dashed: Boolean = false) {
-                val first = pts.indexOfFirst { it.first.tMs >= from }
-                val last = pts.indexOfLast { it.first.tMs <= to }
-                if (first < 0 || last < first) return
-                val seg = pts.subList(maxOf(0, first - 1), minOf(pts.size, last + 2))
-                if (seg.size < 2) return
-                val p = Path().apply {
-                    moveTo(o(seg[0].second).x, o(seg[0].second).y)
-                    for (q in seg.drop(1)) o(q.second).let { lineTo(it.x, it.y) }
-                }
-                drawPath(p, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round,
-                    pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) else null))
-            }
-            draw(pts.first().first.tMs, pts.last().first.tMs, Palette.other.copy(alpha = 0.6f), 1.dp.toPx())
-            for (leg in s.legs) {
-                val dim = highlight != null && leg != highlight
-                when (leg.type) {
-                    LegType.RUN -> draw(leg.startMs, leg.endMs, if (dim) Palette.run.copy(alpha = 0.25f) else Palette.run, 2.5.dp.toPx())
-                    else -> draw(leg.startMs, leg.endMs, if (dim) Palette.lift.copy(alpha = 0.25f) else Palette.lift, 2.dp.toPx(), dashed = true)
-                }
-            }
-            if (highlight == null) {
-                runs.forEachIndexed { i, leg ->
-                    pts.firstOrNull { it.first.tMs >= leg.startMs }?.let {
-                        val c = o(it.second)
-                        drawCircle(Palette.bg, 8.dp.toPx(), c)
-                        label("${i + 1}", c.x, c.y + 4.dp.toPx(), Color.White, 10f, bold = true)
-                    }
-                }
-            }
-        }
-    }
-}
-
 @Composable
 fun SpeedOverDay(s: SessionSummary, units: Units) {
     val pts = remember(s) { Insights.speedSeries(s) }

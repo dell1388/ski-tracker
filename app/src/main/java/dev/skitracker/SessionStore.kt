@@ -3,6 +3,8 @@ package dev.skitracker
 import android.content.Context
 import android.net.Uri
 import androidx.core.content.FileProvider
+import dev.skitracker.core.Edit
+import dev.skitracker.core.Edits
 import dev.skitracker.core.Gpx
 import dev.skitracker.core.SessionCsv
 import dev.skitracker.core.SessionSummary
@@ -36,8 +38,29 @@ object SessionStore {
     fun list(ctx: Context): List<String> =
         root(ctx).listFiles { f -> f.isDirectory }?.map { it.name }?.sortedDescending() ?: emptyList()
 
+    const val EDITS = "edits.txt"
+
+    /** Hand fixes for a day (see Edits), oldest first. */
+    fun edits(ctx: Context, id: String): List<Edit> =
+        File(dir(ctx, id), EDITS).takeIf { it.exists() }?.let { Edits.parse(it.readText()) } ?: emptyList()
+
+    fun saveEdits(ctx: Context, id: String, edits: List<Edit>) {
+        val f = File(dir(ctx, id), EDITS)
+        if (edits.isEmpty()) f.delete() else f.writeText(Edits.format(edits))
+        cache.remove(id)
+    }
+
+    /** The day with its hand fixes applied. */
     fun load(ctx: Context, id: String, useCache: Boolean = true): SessionSummary {
         if (useCache) cache[id]?.let { return it }
+        val e = edits(ctx, id)
+        val s = loadUnedited(ctx, id).let { if (e.isEmpty()) it else Edits.apply(it, e) }
+        cache[id] = s
+        return s
+    }
+
+    /** The day as the analyzer sees it, without hand fixes. */
+    fun loadUnedited(ctx: Context, id: String): SessionSummary {
         val dir = File(root(ctx), id)
         fun <T> read(name: String, parse: (Sequence<String>) -> List<T>): List<T> =
             File(dir, name).takeIf { it.exists() }?.useLines { parse(it) } ?: emptyList()
@@ -46,7 +69,6 @@ object SessionStore {
             read(BARO, SessionCsv::parseBaro),
             read(JUMPS, SessionCsv::parseJumps),
         ).let { if (it.startMs == 0L) it.copy(startMs = id.toLongOrNull() ?: 0L) else it }
-        cache[id] = s
         return s
     }
 

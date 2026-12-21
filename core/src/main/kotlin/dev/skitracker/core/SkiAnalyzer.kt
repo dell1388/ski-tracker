@@ -250,6 +250,20 @@ object SkiAnalyzer {
         }
     }
 
+    /** A leg of [type] over [startMs]..[endMs] of [track], with its stats recomputed (for edits). */
+    internal fun legFrom(
+        track: List<TrackPoint>, type: LegType, startMs: Long, endMs: Long, jumps: List<Jump>, waitS: Double = 0.0, cfg: Config = Config(),
+    ): Leg? {
+        val s = track.indexOfFirst { it.tMs >= startMs }
+        val e = track.indexOfLast { it.tMs <= endMs }
+        if (s < 0 || e <= s) return null
+        val st = stats(track, s, e, cfg)
+        return Leg(
+            type, track[s].tMs, track[e].tMs, track[s].altM, track[e].altM, st.distanceM, st.maxSpeed, st.movingS,
+            if (type == LegType.RUN) jumps.filter { it.takeoffMs in track[s].tMs..track[e].tMs } else emptyList(), waitS,
+        )
+    }
+
     private class Stats(val distanceM: Double, val maxSpeed: Double, val movingS: Double)
 
     private fun stats(track: List<TrackPoint>, s: Int, e: Int, cfg: Config): Stats {

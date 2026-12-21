@@ -21,4 +21,21 @@ object Settings {
 
     fun setAudio(ctx: Context, mode: AudioMode) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(AUDIO, mode.name).apply()
+
+    private const val MAP_TILES = "map_tiles"
+    private const val PASS = "pass_price_"
+
+    /** Topo map tiles behind tracks. On by default; off keeps the plain track drawing. */
+    fun mapTiles(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(MAP_TILES, true)
+
+    fun setMapTiles(ctx: Context, on: Boolean) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(MAP_TILES, on).apply()
+
+    /** What the season's pass cost (any currency), or 0 if not set. */
+    fun passPrice(ctx: Context, season: String): Double =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getFloat(PASS + season, 0f).toDouble()
+
+    fun setPassPrice(ctx: Context, season: String, price: Double) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat(PASS + season, price.toFloat()).apply()
 }

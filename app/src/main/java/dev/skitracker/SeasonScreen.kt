@@ -116,6 +116,34 @@ internal fun SeasonScreen(
                     }
                 }
 
+                if (list.size > 1) item {
+                    val old = list.reversed()
+                    ChartCard("Seasons compared", "vertical") {
+                        BarChart(old.map { it.totalVerticalM }, old.map { it.label }, Palette.run, { units.altShort(it) },
+                            highlight = old.indexOf(s))
+                    }
+                }
+                if (list.size > 1) item {
+                    val old = list.reversed()
+                    ChartCard("Days per season") {
+                        BarChart(old.map { it.dayCount.toDouble() }, old.map { it.label }, Palette.good, { "${it.toInt()}" },
+                            highlight = old.indexOf(s))
+                    }
+                }
+                item { Header("By mountain") }
+                val byArea = s.days.groupBy { it.area ?: "Unknown area" }.toList().sortedByDescending { it.second.size }
+                items(byArea, key = { "area/" + it.first }) { (area, days) ->
+                    Card(Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("$area · ${days.size} day${if (days.size == 1) "" else "s"}", fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "${days.sumOf { it.summary.runCount }} runs · ${units.alt(days.sumOf { it.summary.totalVerticalM })} · top ${units.speed(days.maxOf { it.summary.topSpeedMps })}",
+                                color = Color.Gray, fontSize = 14.sp,
+                            )
+                        }
+                    }
+                }
+                item { PassValue(s, units) }
                 item {
                     Card(Modifier.fillMaxWidth().clickable { runs.open = true }) {
                         Column(Modifier.padding(12.dp)) {
@@ -248,6 +276,40 @@ private fun SeasonRuns(s: SeasonSummary, units: Units, state: SeasonRunsState, o
                 RunCard(r, units, bests[r], withDay = true) { onOpenRun(r.dayId, r.no) }
             }
             if (shown.isEmpty()) item { Text("No runs match.", color = Color.Gray, fontSize = 14.sp) }
+        }
+    }
+}
+
+/** What the season pass cost per day and per vertical, once you enter its price. */
+@Composable
+private fun PassValue(s: SeasonSummary, units: Units) {
+    val ctx = LocalContext.current
+    var text by remember(s.label) {
+        mutableStateOf(Settings.passPrice(ctx, s.label).takeIf { it > 0 }?.let { if (it % 1.0 == 0.0) it.toInt().toString() else it.toString() } ?: "")
+    }
+    val price = text.replace(",", "").toDoubleOrNull() ?: 0.0
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Pass value", fontWeight = FontWeight.SemiBold)
+            androidx.compose.material3.OutlinedTextField(
+                value = text,
+                onValueChange = { v -> text = v.filter { it.isDigit() || it == '.' || it == ',' }; Settings.setPassPrice(ctx, s.label, text.replace(",", "").toDoubleOrNull() ?: 0.0) },
+                label = { Text("What the ${s.label} pass cost") },
+                singleLine = true,
+                keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Decimal),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (price > 0 && s.dayCount > 0) {
+                val per = if (units.imperial) 10_000 / 3.28084 else 1000.0
+                Text(
+                    String.format(java.util.Locale.US, "%.2f per day · %.2f per run · %.2f per %s vertical",
+                        price / s.dayCount, price / s.runCount.coerceAtLeast(1), price / (s.totalVerticalM / per).coerceAtLeast(1e-9),
+                        if (units.imperial) "10,000 ft" else "1,000 m"),
+                    fontSize = 14.sp,
+                )
+            } else {
+                Text("Enter the price to see what each day cost", color = Color.Gray, fontSize = 14.sp)
+            }
         }
     }
 }

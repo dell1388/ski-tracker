@@ -336,6 +336,7 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
     val ctx = LocalContext.current
     val setup = rememberSetupStatus()
     var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
+    var tiles by remember { mutableStateOf(Settings.mapTiles(ctx)) }
     val version = remember {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
     }
@@ -358,6 +359,15 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
                     Text("Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day.", color = Palette.muted, fontSize = 12.sp)
                 }
                 Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Topo map behind tracks")
+                    Text("OpenTopoMap terrain and OpenSnowMap pistes. Tiles download once and stay on the phone for offline use.", color = Palette.muted, fontSize = 12.sp)
+                }
+                Switch(checked = tiles, onCheckedChange = { tiles = it; Settings.setMapTiles(ctx, it) })
             }
         }
         SetupCard(setup)

@@ -52,6 +52,14 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
     var trailState by remember(id) { mutableStateOf<TrailState>(TrailState.Loading) }
     var attempt by remember(id) { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var fixing by remember(id) { mutableStateOf(false) }
+    var sharing by remember(id) { mutableStateOf(false) }
+
+    if (fixing) {
+        BackHandler { fixing = false; attempt++ }
+        FixScreen(id, units, onDone = { fixing = false; attempt++ })
+        return
+    }
 
     LaunchedEffect(id, attempt) {
         val d = withContext(Dispatchers.IO) { PisteRepo.day(ctx, id) }
@@ -112,7 +120,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         item { AltitudeProfile(s, units) }
         item { TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, s.otherS, s.skiingFraction) }
         item { Highlights(highlights) }
-        item { TrackMap(s) }
+        item { DayReplay(s, rec.trails, units) }
         item { SpeedOverDay(s, units) }
         item { RunComparison(runs, units) }
         item { SpeedSpread(s, units) }
@@ -175,7 +183,13 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     ctx.startActivity(Intent.createChooser(send, "Export GPX"))
                 }) { Text("Export GPX") }
+                OutlinedButton(onClick = { sharing = true }) { Text("Share") }
                 OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+            }
+        }
+        item {
+            OutlinedButton(onClick = { fixing = true }) {
+                Text(if (SessionStore.edits(ctx, id).isEmpty()) "Fix up runs and lifts" else "Fix up runs and lifts (edited)")
             }
         }
         SessionStore.rawFile(ctx, id)?.let { raw ->
@@ -191,6 +205,8 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
             }
         }
     }
+
+    if (sharing) ShareDialog(s, rec.area, units, onClose = { sharing = false })
 
     if (confirmDelete) {
         AlertDialog(
