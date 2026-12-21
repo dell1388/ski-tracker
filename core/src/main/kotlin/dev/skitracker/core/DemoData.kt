@@ -41,13 +41,13 @@ object DemoData {
 
     fun pistesJson(): String = mountain.json
 
-    /** Names of the lifts the demo skier rides. */
+    /** Names of the lifts the demo skier can ride. */
     val liftNames: List<String> get() = mountain.usable.map { mountain.lifts[it].name }
 
     val startLiftName: String get() = mountain.lifts[mountain.start].name
 
-    /** Number of distinct ways down from all usable lifts. */
-    val routeCount: Int get() = mountain.usable.sumOf { mountain.routes[it]!!.size }
+    /** Number of lift-to-lift ways down among the usable lifts. */
+    val routeCount: Int get() = mountain.usable.sumOf { mountain.leadsTo[it].size }
 
     // ---- the mountain (local metres: x east, y north) ------------------------------------
 
@@ -58,21 +58,27 @@ object DemoData {
         val top get() = pts.last()
     }
 
-    private class Trail(val name: String?, val difficulty: String, val pts: List<P>)
-
-    /** Part of a trail, from point index [from] down to [to]. */
-    private class Seg(val trail: Int, val from: Int, val to: Int)
-
-    /** A way down from lift [fromLift]'s top: trail segments, ending next to [endLift]'s bottom. */
-    private class Route(val fromLift: Int, val segs: List<Seg>, val endLift: Int)
-
+    /**
+     * Trails as one graph of points: each point leads to the next one down its trail, and to
+     * points of other trails within [JUNCTION_M] that carry on downhill (junctions, merges and
+     * branches). [ends] says which lift bottoms a point is next to; [reach] which lifts a skier
+     * at that point can still get to.
+     */
     private class Mountain(
         val lat0: Double,
         val lon0: Double,
         val lifts: List<Lift>,
-        val trails: List<Trail>,
-        val routes: Map<Int, List<Route>>,
-        /** Lifts the skier can reach from the base and always get back from. */
+        val node: List<P>,
+        val trailOf: IntArray,
+        val difficulty: List<String>,
+        val next: Array<IntArray>,
+        val ends: Array<IntArray>,
+        val reach: Array<BooleanArray>,
+        /** Points a skier can start from at each lift's top. */
+        val starts: Array<IntArray>,
+        /** For each lift, the lifts it has a way down to. */
+        val leadsTo: Array<IntArray>,
+        /** Lifts reachable from the base that always lead back into the set. */
         val usable: List<Int>,
         val start: Int,
         val json: String,
@@ -80,11 +86,12 @@ object DemoData {
 
     private val mountain: Mountain by lazy { load() }
 
-    private const val TOP_REACH_M = 120.0      // trail starts this close to a lift's top
-    private const val JUNCTION_M = 40.0        // trail end this close to another trail joins it
-    private const val BOTTOM_REACH_M = 80.0    // run ends this close to a lift's bottom
-    private const val MAX_ROUTES = 60
-    private const val MAX_TRAILS = 6
+    private const val TOP_REACH_M = 120.0      // trail points this close to a lift's top are a start
+    private const val JUNCTION_M = 30.0        // trails this close are joined
+    private const val BOTTOM_REACH_M = 120.0   // run may end this close to a lift's bottom
+    private const val MIN_DROP_M = 40.0        // a run drops at least this far
+
+    private fun dist(a: P, b: P) = hypot(a.x - b.x, a.y - b.y)
 
     private fun load(): Mountain {
         val text = DemoData::class.java.getResourceAsStream("/demo/keystone.json")!!
@@ -102,11 +109,12 @@ object DemoData {
         }
 
         val lifts = ArrayList<Lift>()
-        val trails = ArrayList<Trail>()
+        val trails = ArrayList<List<P>>()
+        val difficulty = ArrayList<String>()
         for (w in ways) {
             val tags = w["tags"] as Map<*, *>
             var p = pts(w)
-            if (p.first().alt > p.last().alt) p = p.reversed()
+            if (p.first().alt > p.last().alt) p = p.reversed() // now uphill
             val aerial = tags["aerialway"] as String?
             if (aerial != null) {
                 val speed = when (aerial) {
@@ -118,70 +126,121 @@ object DemoData {
                 }
                 if (p.last().alt - p.first().alt < 40) continue
                 lifts += Lift((tags["name"] as String?) ?: "Lift ${lifts.size + 1}", aerial, p, speed)
-            } else {
-                p = p.reversed() // trails run downhill
-                if (p.first().alt - p.last().alt >= 20) {
-                    trails += Trail(tags["name"] as String?, (tags["piste:difficulty"] as String?) ?: "intermediate", p)
-                }
+            } else if (p.last().alt - p.first().alt >= 10) {
+                trails += p.reversed() // trails run downhill
+                difficulty += (tags["piste:difficulty"] as String?) ?: "intermediate"
             }
         }
 
-        fun d(a: P, b: P) = hypot(a.x - b.x, a.y - b.y)
-        fun nearest(t: Trail, q: P): Int = t.pts.indices.minBy { d(t.pts[it], q) }
+        val node = ArrayList<P>()
+        val trailOfL = ArrayList<Int>()
+        for ((ti, t) in trails.withIndex()) for (q in t) { node += q; trailOfL += ti }
+        val n = node.size
+        val trailOf = trailOfL.toIntArray()
 
-        // Ways down from each lift top: start on a trail near the top, follow it, and at its end
-        // join any trail that carries on downhill, until the line passes a lift's bottom.
-        val routes = HashMap<Int, List<Route>>()
-        for ((li, lift) in lifts.withIndex()) {
-            val found = ArrayList<Route>()
-            fun walk(path: List<Seg>, seg: Seg, visited: Set<Int>) {
-                if (found.size >= MAX_ROUTES) return
-                val t = trails[seg.trail]
-                val recorded = HashSet<Int>()
-                for (i in seg.from + 1..seg.to) {
-                    val q = t.pts[i]
-                    if (lift.top.alt - q.alt < 60) continue
-                    for ((lj, other) in lifts.withIndex()) {
-                        if (lj !in recorded && d(q, other.bottom) <= BOTTOM_REACH_M) {
-                            recorded += lj
-                            found += Route(li, path + Seg(seg.trail, seg.from, i), lj)
-                        }
-                    }
-                }
-                if (path.size + 1 >= MAX_TRAILS) return
-                val end = t.pts[seg.to]
-                for ((tj, other) in trails.withIndex()) {
-                    if (tj in visited) continue
-                    val j = nearest(other, end)
-                    if (j >= other.pts.size - 2 || d(other.pts[j], end) > JUNCTION_M) continue
-                    if (other.pts[j].alt - other.pts.last().alt < 15) continue
-                    walk(path + seg, Seg(tj, j, other.pts.size - 1), visited + tj)
-                }
+        // Spatial grid for neighbour lookups.
+        val cell = 50.0
+        val grid = HashMap<Long, MutableList<Int>>()
+        fun key(cx: Int, cy: Int) = cx.toLong() * 1_000_003L + cy
+        for (i in 0 until n) grid.getOrPut(key(Math.floorDiv(node[i].x.toInt(), 50), Math.floorDiv(node[i].y.toInt(), 50))) { ArrayList() } += i
+        fun near(q: P, r: Double): List<Int> {
+            val span = kotlin.math.ceil(r / cell).toInt()
+            val cx = Math.floorDiv(q.x.toInt(), 50); val cy = Math.floorDiv(q.y.toInt(), 50)
+            val out = ArrayList<Int>()
+            for (a in cx - span..cx + span) for (b in cy - span..cy + span)
+                grid[key(a, b)]?.forEach { if (dist(node[it], q) <= r) out += it }
+            return out
+        }
+        fun isLast(i: Int) = i + 1 >= n || trailOf[i + 1] != trailOf[i]
+
+        val next = Array(n) { i ->
+            val out = ArrayList<Int>()
+            if (!isLast(i)) out += i + 1
+            for (j in near(node[i], JUNCTION_M)) {
+                if (trailOf[j] == trailOf[i] || isLast(j)) continue
+                if (node[j].alt <= node[i].alt + 5) out += j
             }
-            for ((ti, t) in trails.withIndex()) {
-                val j = nearest(t, lift.top)
-                if (d(t.pts[j], lift.top) > TOP_REACH_M || t.pts[j].alt - t.pts.last().alt < 30) continue
-                walk(emptyList(), Seg(ti, j, t.pts.size - 1), setOf(ti))
+            out.toIntArray()
+        }
+        val ends = Array(n) { i -> lifts.indices.filter { dist(node[i], lifts[it].bottom) <= BOTTOM_REACH_M }.toIntArray() }
+
+        // Which lifts each point can still reach: walk back from each lift's bottom.
+        val prev = Array(n) { ArrayList<Int>() }
+        for (i in 0 until n) for (j in next[i]) prev[j] += i
+        val reach = Array(n) { BooleanArray(lifts.size) }
+        for (l in lifts.indices) {
+            val todo = ArrayDeque<Int>()
+            for (i in 0 until n) if (l in ends[i]) { reach[i][l] = true; todo += i }
+            while (todo.isNotEmpty()) {
+                val i = todo.removeFirst()
+                for (p in prev[i]) if (!reach[p][l]) { reach[p][l] = true; todo += p }
             }
-            routes[li] = found
+        }
+        val starts = Array(lifts.size) { l -> near(lifts[l].top, TOP_REACH_M).sorted().toIntArray() }
+        val leadsTo = Array(lifts.size) { l ->
+            lifts.indices.filter { e ->
+                starts[l].any { reach[it][e] } && lifts[l].top.alt - lifts[e].bottom.alt >= MIN_DROP_M
+            }.toIntArray()
         }
 
         // Keep lifts that can be reached from the base and always lead back into the set.
-        val start = lifts.indices.filter { routes[it]!!.isNotEmpty() }.minBy { lifts[it].bottom.alt }
+        val start = lifts.indices.filter { leadsTo[it].isNotEmpty() }.minBy { lifts[it].bottom.alt }
         var usable = lifts.indices.toSet()
         while (true) {
-            val reach = hashSetOf(start)
+            val seen = hashSetOf(start)
             val todo = ArrayDeque(listOf(start))
             while (todo.isNotEmpty()) {
                 val l = todo.removeFirst()
-                for (r in routes[l]!!) if (r.endLift in usable && reach.add(r.endLift)) todo += r.endLift
+                for (e in leadsTo[l]) if (e in usable && seen.add(e)) todo += e
             }
-            val next = reach.filter { l -> routes[l]!!.any { it.endLift in reach } }.toSet()
-            if (next == usable) break
-            usable = next
+            val keep = seen.filter { l -> leadsTo[l].any { it in seen } }.toSet()
+            if (keep == usable) break
+            usable = keep
         }
-        val kept = routes.mapValues { (_, rs) -> rs.filter { it.endLift in usable } }
-        return Mountain(lat0, lon0, lifts, trails, kept, usable.sorted(), start, text)
+        val kept = Array(lifts.size) { l -> leadsTo[l].filter { it in usable }.toIntArray() }
+        return Mountain(lat0, lon0, lifts, node, trailOf, difficulty, next, ends, reach, starts, kept, usable.sorted(), start, text)
+    }
+
+    /** A way down from lift [from]'s top to lift [to]'s bottom, as graph points. */
+    private fun route(m: Mountain, from: Int, to: Int, rnd: Random): List<Int> {
+        val top = m.lifts[from].top
+        val maxAlt = top.alt - MIN_DROP_M
+        val firsts = m.starts[from].filter { m.reach[it][to] }
+        var at = firsts[rnd.nextInt(firsts.size)]
+        val path = arrayListOf(at)
+        val visited = hashSetOf(at)
+        var stay = 0.6 + 0.35 * rnd.nextDouble() // how much this skier sticks to one trail
+        repeat(5000) {
+            if (to in m.ends[at] && m.node[at].alt <= maxAlt &&
+                (m.next[at].none { m.reach[it][to] && it !in visited } || rnd.nextDouble() < 0.5)
+            ) return path
+            val opts = m.next[at].filter { m.reach[it][to] && it !in visited }
+            val step = when {
+                opts.isEmpty() -> return path + shortest(m, at, to, maxAlt).drop(1)
+                opts.size > 1 && opts[0] == at + 1 && m.trailOf[at + 1] == m.trailOf[at] && rnd.nextDouble() < stay -> opts[0]
+                else -> opts[rnd.nextInt(opts.size)]
+            }
+            path += step; visited += step; at = step
+        }
+        return path
+    }
+
+    /** Fewest points from [from] to a point next to lift [to]'s bottom. */
+    private fun shortest(m: Mountain, from: Int, to: Int, maxAlt: Double): List<Int> {
+        val back = HashMap<Int, Int>()
+        val todo = ArrayDeque(listOf(from))
+        back[from] = from
+        while (todo.isNotEmpty()) {
+            val i = todo.removeFirst()
+            if (to in m.ends[i] && m.node[i].alt <= maxAlt) {
+                val out = arrayListOf(i)
+                var c = i
+                while (c != from) { c = back[c]!!; out += c }
+                return out.reversed()
+            }
+            for (j in m.next[i]) if (j !in back) { back[j] = i; todo += j }
+        }
+        return listOf(from)
     }
 
     // ---- simulation (1 Hz) ---------------------------------------------------------------
@@ -274,9 +333,10 @@ object DemoData {
             stand(20 + rnd.nextInt(60)) // get off, buckle up, look around
         }
 
-        fun ski(r: Route) {
+        fun ski(from: Int, to: Int) {
+            val nodes = route(m, from, to, rnd)
             val order = listOf("novice", "easy", "intermediate", "advanced", "expert", "extreme", "freeride")
-            val hardest = r.segs.map { m.trails[it.trail].difficulty }.maxBy { order.indexOf(it) }
+            val hardest = nodes.map { m.difficulty[m.trailOf[it]] }.maxBy { order.indexOf(it) }
             val skill = when (hardest) {
                 "novice" -> 6.0; "easy" -> 9.0; "intermediate" -> 12.0; "advanced" -> 12.5; else -> 11.0
             }
@@ -285,10 +345,9 @@ object DemoData {
             val nJumps = if (hardest in setOf("advanced", "expert", "extreme", "intermediate", "freeride")) rnd.nextInt(3) else 0
             val jumpAt = List(nJumps) { 0.1 + 0.8 * rnd.nextDouble() }.sorted().toMutableList()
             var stopped = false
-            val path = ArrayList<P>()
-            for (s in r.segs) path += m.trails[s.trail].pts.subList(s.from, s.to + 1)
+            val path = nodes.map { m.node[it] }
             walkTo(path.first(), 1.5) // from the top station to where the trail begins
-            follow(
+            if (path.size >= 2) follow(
                 path,
                 speed = { (pace * (1 + 0.25 * sin(t / 6.0 * PI).let { it * it }) + 1.5 * gauss()).coerceIn(3.0, 27.0) },
                 lateral = { along -> 9.0 * sin(along / 35.0 * PI) }, // turns
@@ -304,23 +363,22 @@ object DemoData {
                     jumps += Jump(take, take + (air * 1000).toLong(), 1.8 + 2.4 * rnd.nextDouble())
                 }
             }
-            walkTo(m.lifts[r.endLift].bottom, 1.3) // skate over to the lift
+            walkTo(m.lifts[to].bottom, 1.3) // skate over to the lift
         }
 
-        /** Fewest routes from lift [from] back to lift [to] (empty if already there). */
-        fun wayBack(from: Int, to: Int): List<Route> {
+        /** Fewest lifts from [from] back to [to] (empty if already there). */
+        fun wayBack(from: Int, to: Int): List<Int> {
             if (from == to) return emptyList()
-            val prev = HashMap<Int, Route>()
+            val prev = HashMap<Int, Int>()
             val todo = ArrayDeque(listOf(from))
-            val seen = hashSetOf(from)
             while (todo.isNotEmpty() && to !in prev) {
                 val l = todo.removeFirst()
-                for (r in m.routes[l]!!) if (seen.add(r.endLift)) { prev[r.endLift] = r; todo += r.endLift }
+                for (e in m.leadsTo[l]) if (e != from && e !in prev) { prev[e] = l; todo += e }
             }
             if (to !in prev) return emptyList()
-            val out = ArrayList<Route>()
+            val out = arrayListOf(to)
             var at = to
-            while (at != from) { val r = prev[at]!!; out += r; at = r.fromLift }
+            while (prev[at] != from) { at = prev[at]!!; out += at }
             return out.reversed()
         }
 
@@ -332,10 +390,10 @@ object DemoData {
             while (t < dayS) {
                 queue(if (rnd.nextDouble() < 0.15) 600 + rnd.nextInt(600) else 30 + rnd.nextInt(300))
                 ride(at)
-                val options = m.routes[at]!!
-                val r = options[rnd.nextInt(options.size)]
-                ski(r)
-                at = r.endLift
+                val options = m.leadsTo[at]
+                val to = options[rnd.nextInt(options.size)]
+                ski(at, to)
+                at = to
                 if (!lunched && t > 3 * 3600) {
                     lunched = true
                     val b = m.lifts[at].bottom
@@ -345,11 +403,11 @@ object DemoData {
                 }
             }
             // Ski back down to the base and walk to the car.
-            for (r in wayBack(at, m.start)) {
+            for (to in wayBack(at, m.start)) {
                 queue(60)
                 ride(at)
-                ski(r)
-                at = r.endLift
+                ski(at, to)
+                at = to
             }
             walkTo(car)
             stand(30)

@@ -13,7 +13,7 @@ class DemoAndInsightsTest {
     @Test
     fun demoDayLooksLikeASkiDay() {
         assertTrue(day.gps.size in 6 * 3600..9 * 3600, "about a 7 h day, got ${day.gps.size} s")
-        assertTrue(s.runCount in 8..30, "runs ${s.runCount}")
+        assertTrue(s.runCount in 8..40, "runs ${s.runCount}")
         assertTrue(s.liftCount >= s.runCount - 1, "lifts ${s.liftCount} vs runs ${s.runCount}")
         assertTrue(s.totalVerticalM > 4000, "vertical ${s.totalVerticalM}")
         assertTrue(s.topSpeedMps in 12.0..28.0, "top ${s.topSpeedMps}")
