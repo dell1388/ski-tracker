@@ -7,22 +7,25 @@ def shot(name):
     global n; n += 1
     open(f"shots/{n:02d}-{name}.png", "wb").write(sh("exec-out", "screencap", "-p"))
 def dump():
-    for _ in range(4):
-        shell("uiautomator dump /sdcard/u.xml"); x = shell("cat /sdcard/u.xml")
+    for _ in range(3):
+        r = shell("rm -f /sdcard/u.xml; uiautomator dump /sdcard/u.xml 2>&1"); x = shell("cat /sdcard/u.xml")
+        if "responding" in x:
+            m = re.search(r'text="Wait"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+            if m: shell(f"input tap {int(m[1])+20} {int(m[2])+20}"); print("ANR dialog", flush=True); time.sleep(3); continue
         if "<hierarchy" in x: return x
-        time.sleep(1)
+        print("dump:", r.strip()[:200], flush=True); time.sleep(1)
     return ""
 def find(text, exact=False):
     for m in re.finditer(r'text="([^"]*)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', dump()):
         if (m[1] == text) if exact else (text in m[1]):
             return (int(m[2]) + int(m[4])) // 2, (int(m[3]) + int(m[5])) // 2
-def tap(text, exact=False, tries=8, scroll=False):
+def tap(text, exact=False, tries=5, scroll=False):
     for _ in range(tries):
         p = find(text, exact)
         if p: shell(f"input tap {p[0]} {p[1]}"); time.sleep(1.5); print("tap", text, flush=True); return True
         if scroll: swipe()
         time.sleep(1)
-    print("MISSING", text, flush=True); return False
+    print("MISSING", text, re.findall(r'text="([^"]+)"', dump())[:40], flush=True); shot("missing"); return False
 def swipe(): shell("input swipe 540 1700 540 700 400"); time.sleep(1.2)
 for p in ["ACCESS_FINE_LOCATION", "ACCESS_COARSE_LOCATION", "ACCESS_BACKGROUND_LOCATION", "POST_NOTIFICATIONS"]:
     shell(f"pm grant dev.skitracker android.permission.{p}")
@@ -37,15 +40,13 @@ def day(idx):
     tap("Days", True); time.sleep(4); shot("days")
     y = [700, 1050][idx]
     shell(f"input tap 540 {y}"); time.sleep(6)
-    for i in range(12): shot(f"day{idx}-{i}"); swipe()
+    for i in range(11): shot(f"day{idx}-{i}"); swipe()
 day(0)
 if not tap("Run 3", scroll=False, tries=1):
     shell("input tap 540 1200"); time.sleep(3)
 time.sleep(4)
 for i in range(6): shot(f"run-{i}"); swipe()
 shell("input keyevent BACK"); time.sleep(2); shell("input keyevent BACK"); time.sleep(2)
-day(1)
-shell("input keyevent BACK"); time.sleep(1)
 # A real recording on emulated sensors.
 tap("Record", True); time.sleep(2); tap("START", True); tap("Start anyway", tries=3); time.sleep(3)
 lat = 39.6
