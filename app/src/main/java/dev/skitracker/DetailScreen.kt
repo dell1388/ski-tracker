@@ -73,6 +73,18 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         }.onFailure { trailState = TrailState.Failed(it.message ?: "No connection") }
     }
 
+    var cond by remember(id) { mutableStateOf<dev.skitracker.core.Conditions?>(null) }
+    var condFailed by remember(id) { mutableStateOf<String?>(null) }
+    var condAttempt by remember(id) { mutableIntStateOf(0) }
+    LaunchedEffect(id, condAttempt, day != null) {
+        val d = day ?: return@LaunchedEffect
+        cond = withContext(Dispatchers.IO) { ConditionsRepo.cached(ctx, id) }
+        if (cond != null || d.summary.track.isEmpty()) return@LaunchedEffect
+        condFailed = null
+        withContext(Dispatchers.IO) { ConditionsRepo.fetch(ctx, id, d.summary) }
+            .onSuccess { cond = it }.onFailure { condFailed = it.message ?: "No connection" }
+    }
+
     val rec = day ?: run { Text("Loading…", color = Color.Gray); return }
     val s = rec.summary
     val runs = remember(s) { Insights.runs(s) }
@@ -118,6 +130,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
             )
         }
         item { AltitudeProfile(s, units) }
+        item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
         item { DayReplay(s, rec.trails, units) }

@@ -38,4 +38,21 @@ object Settings {
 
     fun setPassPrice(ctx: Context, season: String, price: Double) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putFloat(PASS + season, price.toFloat()).apply()
+
+    private const val SLOPE = "slope_shading"
+    private const val SAVER = "battery_saver"
+
+    /** Steepness shading over the topo map. On by default. */
+    fun slopeShading(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SLOPE, true)
+
+    fun setSlopeShading(ctx: Context, on: Boolean) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SLOPE, on).apply()
+
+    /** Slower GPS on lifts and breaks. On by default. */
+    fun batterySaver(ctx: Context): Boolean =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(SAVER, true)
+
+    fun setBatterySaver(ctx: Context, on: Boolean) =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(SAVER, on).apply()
 }

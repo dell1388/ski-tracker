@@ -147,6 +147,20 @@ internal fun SeasonScreen(
                         }
                     }
                 }
+                item { Header("Segments") }
+                item {
+                    val all = remember(list) { list.flatMap { it.days } }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { SegmentBoards(all, units, onOpenDay) }
+                }
+                item { Header("Badges") }
+                item {
+                    val all = remember(list) { list.flatMap { it.days } }
+                    val badges = remember(all) {
+                        val cond = all.mapNotNull { d -> ConditionsRepo.cached(ctx, d.id)?.let { d.id to it } }.toMap()
+                        dev.skitracker.core.Badges.evaluate(all, conditions = cond)
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { BadgeList(badges) }
+                }
                 item { Header("By mountain") }
                 val byArea = s.days.groupBy { it.area ?: "Unknown area" }.toList().sortedByDescending { it.second.size }
                 items(byArea, key = { "area/" + it.first }) { (area, days) ->

@@ -64,6 +64,7 @@ internal fun RunScreen(s: SessionSummary, run: RunInsight, trail: LegTrails?, un
             }
         }
         item { TrackMap(s, highlight = leg) }
+        item { MakeSegment(s, leg, trail?.label ?: "Run ${run.no} section", units) }
     }
 }
 

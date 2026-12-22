@@ -8,6 +8,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Text
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.unit.sp
@@ -89,10 +90,12 @@ internal object Mercator {
 internal object Tiles {
     enum class Layer(val dir: String, val url: String, val maxZoom: Int) {
         TOPO("topo", "https://tile.opentopomap.org/%d/%d/%d.png", 17),
+        /** Steepness shading made on the phone from Terrarium elevation tiles. */
+        SLOPE("slope", dev.skitracker.core.Slope.TERRARIUM, dev.skitracker.core.Slope.MAX_ZOOM),
         PISTES("pistes", "https://tiles.opensnowmap.org/pistes/%d/%d/%d.png", 18),
     }
 
-    const val ATTRIBUTION = "© OpenStreetMap contributors · OpenTopoMap (CC-BY-SA) · OpenSnowMap"
+    const val ATTRIBUTION = "© OpenStreetMap · OpenTopoMap · OpenSnowMap · Mapzen terrain"
 
     /** Bumped whenever a tile arrives, so maps redraw. */
     val version = MutableStateFlow(0)
@@ -134,7 +137,15 @@ internal object Tiles {
                     val bytes = c.inputStream.use { it.readBytes() }
                     f.parentFile?.mkdirs()
                     val tmp = File(f.path + ".part")
-                    tmp.writeBytes(bytes); tmp.renameTo(f)
+                    if (layer == Layer.SLOPE) {
+                        // Elevation in, steepness shading out; only the shading is kept.
+                        val elev = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("bad tile")
+                        val n = elev.width
+                        val px = IntArray(n * n).also { elev.getPixels(it, 0, n, 0, 0, n, n) }
+                        val shaded = android.graphics.Bitmap.createBitmap(dev.skitracker.core.Slope.shade(px, n, z, y), n, n, android.graphics.Bitmap.Config.ARGB_8888)
+                        tmp.outputStream().use { shaded.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+                    } else tmp.writeBytes(bytes)
+                    tmp.renameTo(f)
                 } finally { c.disconnect() }
             }.isSuccess
             if (!ok) { failedAt[key] = System.currentTimeMillis(); return null }
@@ -152,6 +163,7 @@ internal object Tiles {
 fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = null, title: String = "Map") {
     val ctx = LocalContext.current
     val tilesOn = remember { Settings.mapTiles(ctx) }
+    val slopeOn = remember { Settings.slopeShading(ctx) }
     val tileVersion by Tiles.version.collectAsState()
     val pts = remember(s) {
         val step = maxOf(1, s.track.size / 2000)
@@ -207,7 +219,7 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
             val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
             fun o(lat: Double, lon: Double) = Offset((w / 2 + Mercator.x(lon, eff) - cx).toFloat(), (h / 2 + Mercator.y(lat, eff) - cy).toFloat())
 
-            if (tilesOn) drawTiles(ctx, c, eff)
+            if (tilesOn) drawTiles(ctx, c, eff, slopeOn)
 
             fun draw(from: Long, to: Long, color: Color, width: Float, dashed: Boolean = false) {
                 val first = pts.indexOfFirst { it.tMs >= from }
@@ -250,14 +262,15 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
                 drawContext.canvas.nativeCanvas.drawText(Tiles.ATTRIBUTION, size.width - 4.dp.toPx(), size.height - 4.dp.toPx(), a)
             }
         }
+        if (tilesOn && slopeOn) SlopeKey()
     }
 }
 
-
 /** Map tiles for a view centred on [c] (lat, lon) at zoom [eff]. */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Context, c: Pair<Double, Double>, eff: Double) {
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Context, c: Pair<Double, Double>, eff: Double, slope: Boolean = true) {
     val w = size.width.toDouble(); val h = size.height.toDouble()
     for (layer in Tiles.Layer.entries) {
+        if (layer == Tiles.Layer.SLOPE && !slope) continue
         val z = floor(eff).toInt().coerceIn(1, layer.maxZoom)
         val scale = 2.0.pow(eff - z)
         val czx = Mercator.x(c.second, z.toDouble()); val czy = Mercator.y(c.first, z.toDouble())
@@ -273,8 +286,22 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Con
                 img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
                 dstOffset = IntOffset(left.toInt(), top.toInt()),
                 dstSize = IntSize((left + tilePx).toInt() - left.toInt(), (top + tilePx).toInt() - top.toInt()),
-                alpha = if (layer == Tiles.Layer.TOPO) 0.55f else 0.9f,
+                alpha = when (layer) { Tiles.Layer.TOPO -> 0.55f; Tiles.Layer.SLOPE -> 1f; else -> 0.9f },
             )
+        }
+    }
+}
+
+/** Key for the steepness bands. */
+@Composable
+internal fun SlopeKey() {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+        Text("Steepness", color = Palette.muted, fontSize = 11.sp)
+        for (b in dev.skitracker.core.Slope.bands) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(8.dp).background(Color(b.argb or (0xFF shl 24))))
+                Text(" ${b.label}", color = Palette.muted, fontSize = 11.sp)
+            }
         }
     }
 }
@@ -309,6 +336,7 @@ internal fun fitZoom(minLat: Double, maxLat: Double, minLon: Double, maxLon: Dou
 fun HeatMap(days: List<SessionSummary>, skiingOnly: Boolean, title: String = "Heat map") {
     val ctx = LocalContext.current
     val tilesOn = remember { Settings.mapTiles(ctx) }
+    val slopeOn = remember { Settings.slopeShading(ctx) }
     val tileVersion by Tiles.version.collectAsState()
     val pts = remember(days, skiingOnly) {
         val all = days.flatMap { s ->
@@ -347,7 +375,7 @@ fun HeatMap(days: List<SessionSummary>, skiingOnly: Boolean, title: String = "He
             fitAt[0] = fit
             val eff = fit + zoomDelta
             val c = center ?: fitC
-            if (tilesOn) drawTiles(ctx, c, eff)
+            if (tilesOn) drawTiles(ctx, c, eff, slopeOn)
             val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
             val cell = 5.dp.toPx()
             val cols = (w / cell).toInt() + 1; val rows = (h / cell).toInt() + 1
@@ -369,6 +397,7 @@ fun HeatMap(days: List<SessionSummary>, skiingOnly: Boolean, title: String = "He
             val a = android.graphics.Paint().apply { isAntiAlias = true; color = Palette.muted.toArgb(); textAlign = android.graphics.Paint.Align.RIGHT; textSize = 8.dp.toPx() }
             if (tilesOn) drawContext.canvas.nativeCanvas.drawText(Tiles.ATTRIBUTION, size.width - 4.dp.toPx(), size.height - 4.dp.toPx(), a)
         }
+        if (tilesOn && slopeOn) SlopeKey()
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("once ", color = Palette.muted, fontSize = 11.sp)
             for (i in 0..9) Box(Modifier.weight(1f).height(8.dp).background(heat(i / 9f)))

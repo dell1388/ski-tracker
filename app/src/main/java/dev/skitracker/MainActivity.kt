@@ -337,6 +337,8 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
     val setup = rememberSetupStatus()
     var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
     var tiles by remember { mutableStateOf(Settings.mapTiles(ctx)) }
+    var slope by remember { mutableStateOf(Settings.slopeShading(ctx)) }
+    var saver by remember { mutableStateOf(Settings.batterySaver(ctx)) }
     val version = remember {
         runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "?"
     }
@@ -368,6 +370,24 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
                     Text("OpenTopoMap terrain and OpenSnowMap pistes. Tiles download once and stay on the phone for offline use.", color = Palette.muted, fontSize = 12.sp)
                 }
                 Switch(checked = tiles, onCheckedChange = { tiles = it; Settings.setMapTiles(ctx, it) })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Steepness shading")
+                    Text("Slopes of 25° and up coloured on the map, worked out from elevation tiles.", color = Palette.muted, fontSize = 12.sp)
+                }
+                Switch(checked = slope, onCheckedChange = { slope = it; Settings.setSlopeShading(ctx, it) })
+            }
+        }
+        Card(Modifier.fillMaxWidth()) {
+            Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Battery saver")
+                    Text("GPS every 2 s instead of 5 times a second while riding a lift or on a break.", color = Palette.muted, fontSize = 12.sp)
+                }
+                Switch(checked = saver, onCheckedChange = { saver = it; Settings.setBatterySaver(ctx, it) })
             }
         }
         SetupCard(setup)

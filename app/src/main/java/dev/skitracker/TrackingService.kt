@@ -112,6 +112,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
         jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
         player = CuePlayer(this).also { if (Settings.audio(this) == AudioMode.VOICE) it.prepareVoice() }
+        saver = Settings.batterySaver(this)
+        gpsSlow = false
         val raw = Settings.rawLog(this)
         rawOut = if (raw) RawLog.Writer(FileOutputStream(File(dir, SessionStore.RAW))) else null
 
@@ -134,6 +136,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         }
         handler.postDelayed(refresh, REFRESH_MS)
     }
+
+    private var saver = true
+    private var gpsSlow = false
 
     private fun stopRecording() {
         if (!recording) {
@@ -197,6 +202,13 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             if (location.hasBearing()) location.bearing else Float.NaN,
         ) }
         val cues = live.onGps(fix)
+        // Battery saver: slow GPS while the live state says lift or break.
+        val slow = saver && live.state in SLOW_STATES
+        if (slow != gpsSlow) {
+            gpsSlow = slow
+            (getSystemService(Context.LOCATION_SERVICE) as LocationManager)
+                .requestLocationUpdates(LocationManager.GPS_PROVIDER, if (slow) SLOW_GPS_MS else GPS_INTERVAL_MS, 0f, this, thread.looper)
+        }
         if (cues.isNotEmpty()) player?.play(cues.map { it.cue }, Settings.audio(this))
         TrackingState.update {
             it.copy(
@@ -318,6 +330,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
         private const val GPS_INTERVAL_MS = 200L
+        private const val SLOW_GPS_MS = 2000L
+        private val SLOW_STATES = setOf(dev.skitracker.core.LiveState.LIFT, dev.skitracker.core.LiveState.BREAK)
         const val ACTION_STOP = "dev.skitracker.STOP"
 
         fun start(ctx: Context) =

@@ -1,0 +1,197 @@
+package dev.skitracker
+
+import android.content.Context
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import dev.skitracker.core.Badge
+import dev.skitracker.core.Conditions
+import dev.skitracker.core.DayRecord
+import dev.skitracker.core.Leg
+import dev.skitracker.core.Segment
+import dev.skitracker.core.Segments
+import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.Weather
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.roundToInt
+
+// ---- conditions ---------------------------------------------------------------------------
+
+/** Snow and weather for a day from Open-Meteo, fetched once and kept as conditions.txt. */
+object ConditionsRepo {
+    private const val FILE = "conditions.txt"
+    private fun file(ctx: Context, id: String) = File(SessionStore.dir(ctx, id), FILE)
+
+    fun cached(ctx: Context, id: String): Conditions? =
+        file(ctx, id).takeIf { it.exists() }?.let { Weather.read(it.readText()) }
+
+    /** Blocking; run off the main thread. */
+    fun fetch(ctx: Context, id: String, s: SessionSummary): Result<Conditions> = runCatching {
+        val p = s.track.getOrNull(s.track.size / 2) ?: error("No GPS track")
+        val c = (URL(Weather.url(p.lat, p.lon, s.startMs)).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000; readTimeout = 30_000
+            setRequestProperty("User-Agent", "SkiTracker/0.13 (Android)")
+        }
+        try {
+            if (c.responseCode != 200) error("Weather service answered ${c.responseCode}")
+            val cond = Weather.parse(c.inputStream.bufferedReader().use { it.readText() }) ?: error("No weather for that day")
+            file(ctx, id).writeText(Weather.format(cond))
+            cond
+        } finally { c.disconnect() }
+    }
+}
+
+@Composable
+internal fun ConditionsCard(c: Conditions?, failed: String?, units: Units, onRetry: () -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp)) {
+            Text("Conditions", fontWeight = FontWeight.SemiBold)
+            when {
+                c != null -> {
+                    fun temp(v: Double?) = v?.let { if (units.imperial) "${(it * 9 / 5 + 32).roundToInt()}°F" else "${it.roundToInt()}°C" } ?: "–"
+                    fun snow(cm: Double?) = cm?.let { if (units.imperial) "%.1f in".format(it / 2.54) else "${it.roundToInt()} cm" } ?: "–"
+                    fun wind(k: Double?) = k?.let { if (units.imperial) "${(it / 1.609).roundToInt()} mph" else "${it.roundToInt()} km/h" } ?: "–"
+                    Text("${c.sky} · ${temp(c.tempMinC)} to ${temp(c.tempMaxC)} · wind up to ${wind(c.windMaxKmh)}", fontSize = 14.sp)
+                    Text("New snow ${snow(c.newSnowCm)} (day and night before) · base ${snow(c.snowDepthCm)}", fontSize = 14.sp)
+                    Text("Modelled weather from Open-Meteo, not a resort report", color = Palette.muted, fontSize = 12.sp)
+                }
+                failed != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("Couldn't get the weather: $failed", color = Color.Gray, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onRetry) { Text("Retry") }
+                }
+                else -> Text("Getting the weather…", color = Color.Gray, fontSize = 14.sp)
+            }
+        }
+    }
+}
+
+// ---- segments -----------------------------------------------------------------------------
+
+/** Your segments, in files/segments.txt. */
+object SegmentStore {
+    private fun file(ctx: Context) = File(ctx.filesDir, "segments.txt")
+    fun all(ctx: Context): List<Segment> = file(ctx).takeIf { it.exists() }?.let { Segments.parse(it.readText()) } ?: emptyList()
+    fun add(ctx: Context, s: Segment) = file(ctx).writeText(Segments.format(all(ctx) + s))
+    fun remove(ctx: Context, id: String) = file(ctx).writeText(Segments.format(all(ctx).filter { it.id != id }))
+}
+
+/** On a run: pick part of it and save it as a segment to time yourself on. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun MakeSegment(s: SessionSummary, leg: Leg, defaultName: String, units: Units) {
+    val ctx = LocalContext.current
+    val pts = remember(s, leg) { s.track.filter { it.tMs in leg.startMs..leg.endMs } }
+    if (pts.size < 10) return
+    var open by remember(leg) { mutableStateOf(false) }
+    var range by remember(leg) { mutableStateOf(0f..1f) }
+    var name by remember(leg) { mutableStateOf(defaultName) }
+    var saved by remember(leg) { mutableStateOf<String?>(null) }
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (!open) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(saved ?: "Time yourself on part of this run", color = Palette.muted, fontSize = 14.sp, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { open = true; saved = null }) { Text("Make a segment") }
+                }
+                return@Column
+            }
+            val a = (range.start * (pts.size - 1)).toInt(); val b = (range.endInclusive * (pts.size - 1)).toInt()
+            val part = pts.subList(a, maxOf(a + 1, b) + 1)
+            Text("${units.alt(part.first().altM - part.last().altM)} down · ${Units.duration((part.last().tMs - part.first().tMs) / 1000.0)} this time", fontWeight = FontWeight.SemiBold)
+            RangeSlider(value = range, onValueChange = { range = it })
+            OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(enabled = name.isNotBlank() && part.size >= 5, onClick = {
+                    Segments.fromTrack(System.currentTimeMillis().toString(), name.trim(), part)?.let { SegmentStore.add(ctx, it) }
+                    open = false; saved = "Saved “${name.trim()}”. See Season → Segments."
+                }) { Text("Save segment") }
+                TextButton(onClick = { open = false }) { Text("Cancel") }
+            }
+        }
+    }
+}
+
+private val segDay = SimpleDateFormat("MMM d", Locale.getDefault())
+
+/** Each segment with your quickest times across every recorded day. */
+@Composable
+internal fun SegmentBoards(days: List<DayRecord>, units: Units, onOpenDay: (String) -> Unit) {
+    val ctx = LocalContext.current
+    var version by remember { mutableStateOf(0) }
+    val segs = remember(version) { SegmentStore.all(ctx) }
+    if (segs.isEmpty()) {
+        Text("No segments yet. Open a run and tap Make a segment.", color = Color.Gray, fontSize = 14.sp)
+        return
+    }
+    for (seg in segs) {
+        val board = remember(seg, days) { Segments.leaderboard(seg, days) }
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${seg.name} · ${board.size}×", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { SegmentStore.remove(ctx, seg.id); version++ }) { Text("Delete") }
+                }
+                if (board.isEmpty()) Text("No times yet", color = Color.Gray, fontSize = 14.sp)
+                board.take(5).forEachIndexed { i, e ->
+                    Text(
+                        "${i + 1}. ${Units.duration(e.durationS)} · ${segDay.format(Date(e.startMs))} ${SessionStore.clock(e.startMs)} · top ${units.speed(e.topSpeedMps)}" +
+                            if (i == 0 && board.size > 1) "  ★ best" else "",
+                        fontSize = 14.sp,
+                        modifier = Modifier.padding(top = 2.dp).clickable { onOpenDay(e.dayId) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ---- badges -------------------------------------------------------------------------------
+
+@Composable
+internal fun BadgeList(badges: List<Badge>) {
+    val earned = badges.count { it.earnedMs != null }
+    Text("$earned of ${badges.size} earned", color = Palette.muted, fontSize = 13.sp)
+    for (b in badges) {
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (b.earnedMs != null) "★ " else "☆ ", color = if (b.earnedMs != null) Palette.warn else Palette.muted)
+                    Text(b.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    b.earnedMs?.let { Text(segDay.format(Date(it)), color = Palette.muted, fontSize = 13.sp) }
+                }
+                Text(b.detail, color = Color.Gray, fontSize = 14.sp)
+                if (b.earnedMs == null && b.progress > 0) {
+                    LinearProgressIndicator(progress = { b.progress.toFloat() }, modifier = Modifier.fillMaxWidth().padding(top = 4.dp))
+                }
+            }
+        }
+    }
+}
