@@ -101,7 +101,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         if (r != null) {
             BackHandler { openRun = null }
             val legIndex = s.legs.indexOf(r.leg)
-            RunScreen(s, r, rec.trails?.getOrNull(legIndex), units, onBack = { openRun = null })
+            RunScreen(id, s, r, rec.trails?.getOrNull(legIndex), units, onBack = { openRun = null })
             return
         }
     }
@@ -133,11 +133,15 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
-        item { DayReplay(s, rec.trails, units) }
+        item { DayReplay(id, s, rec.trails, units) }
         item { SpeedOverDay(s, units) }
-        item { RunComparison(runs, units) }
+        item { RunComparison(s, runs, units) }
         item { SpeedSpread(s, units) }
         item { VerticalByHour(s, units) }
+        if (s.hasMotion) {
+            item { TurnsCard(s, units) }
+            item { FatigueCard(s) }
+        }
         item { Text(if (st.liftsVisible) "Runs and lifts" else "Runs · ${shown.size} of ${items.size}", fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 6.dp)) }
         item {
             val trailText = when (val t = trailState) {

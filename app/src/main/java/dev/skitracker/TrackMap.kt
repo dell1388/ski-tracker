@@ -23,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -55,6 +56,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
@@ -154,13 +156,32 @@ internal object Tiles {
     }
 }
 
+/** A line ready to draw: Web Mercator at zoom 0, so any zoom is one multiplication. */
+private class MapLine(val x: DoubleArray, val y: DoubleArray)
+
+/**
+ * Each run's line at 5 points a second: every GPS fix, with the curve between fixes filled in
+ * from the motion sensors ([dev.skitracker.core.TrackFill]). Drawing only; stats use the fixes.
+ */
+private fun downhillLines(ctx: Context, id: String?, s: SessionSummary): Map<Leg, MapLine> {
+    val motion = id?.let { runCatching { SessionStore.motion(ctx, it) }.getOrNull() } ?: emptyList()
+    val mt = LongArray(motion.size) { motion[it].tMs }
+    fun at(t: Long) = mt.binarySearch(t).let { if (it < 0) -it - 1 else it }
+    return s.runs.associateWith { leg ->
+        val fixes = s.track.filter { it.tMs in leg.startMs..leg.endMs }
+        val part = motion.subList(at(leg.startMs - 5_000), at(leg.endMs + 5_000))
+        val p = dev.skitracker.core.TrackFill.fill(fixes, part)
+        MapLine(DoubleArray(p.size) { Mercator.x(p.lon[it], 0.0) }, DoubleArray(p.size) { Mercator.y(p.lat[it], 0.0) })
+    }
+}
+
 /**
  * The day's track on a topo map: runs blue and numbered, lifts amber dashed. Pinch with two
  * fingers to zoom and pan (one finger still scrolls the page), double-tap to fit again.
  * [highlight] picks out one leg and fits the map to it; [marker] draws a dot (replay).
  */
 @Composable
-fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = null, title: String = "Map") {
+fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, marker: TrackPoint? = null, title: String = "Map") {
     val ctx = LocalContext.current
     val tilesOn = remember { Settings.mapTiles(ctx) }
     val slopeOn = remember { Settings.slopeShading(ctx) }
@@ -170,6 +191,10 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
         s.track.filterIndexed { i, _ -> i % step == 0 }
     }
     if (pts.size < 2) return
+    // Lifts and everything else stay thinned; only downhill gets the dense line.
+    val runLines by produceState<Map<Leg, MapLine>>(emptyMap(), s, id) {
+        value = withContext(Dispatchers.Default) { downhillLines(ctx, id, s) }
+    }
     val runs = remember(s) { s.legs.filter { it.type == LegType.RUN } }
     val fitPts = remember(pts, highlight) {
         highlight?.let { h -> pts.filter { it.tMs in h.startMs..h.endMs }.takeIf { it.size >= 2 } } ?: pts
@@ -234,11 +259,35 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
                 drawPath(p, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round,
                     pathEffect = if (dashed) PathEffect.dashPathEffect(floatArrayOf(10f, 8f)) else null))
             }
-            draw(pts.first().tMs, pts.last().tMs, Palette.other.copy(alpha = 0.7f), 1.dp.toPx())
+            fun drawLine(l: MapLine, color: Color, width: Float) {
+                if (l.x.size < 2) return
+                val k = 2.0.pow(eff)
+                val p = Path()
+                var px = Float.NaN; var py = Float.NaN
+                for (i in l.x.indices) {
+                    val x = (w / 2 + l.x[i] * k - cx).toFloat(); val y = (h / 2 + l.y[i] * k - cy).toFloat()
+                    if (i == 0) p.moveTo(x, y)
+                    // Points closer than a pixel add nothing but drawing time.
+                    else if (i == l.x.size - 1 || kotlin.math.abs(x - px) + kotlin.math.abs(y - py) >= 1.5f) p.lineTo(x, y)
+                    else continue
+                    px = x; py = y
+                }
+                drawPath(p, color, style = Stroke(width, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            }
+            // Between legs: standing, walking, lunch.
+            var since = pts.first().tMs
+            for (leg in s.legs) {
+                if (leg.startMs > since) draw(since, leg.startMs, Palette.other.copy(alpha = 0.7f), 1.dp.toPx())
+                since = maxOf(since, leg.endMs)
+            }
+            if (pts.last().tMs > since) draw(since, pts.last().tMs, Palette.other.copy(alpha = 0.7f), 1.dp.toPx())
             for (leg in s.legs) {
                 val dim = highlight != null && leg != highlight
                 when (leg.type) {
-                    LegType.RUN -> draw(leg.startMs, leg.endMs, if (dim) Palette.run.copy(alpha = 0.3f) else Palette.run, 3.dp.toPx())
+                    LegType.RUN -> {
+                        val color = if (dim) Palette.run.copy(alpha = 0.3f) else Palette.run
+                        runLines[leg]?.let { drawLine(it, color, 3.dp.toPx()) } ?: draw(leg.startMs, leg.endMs, color, 3.dp.toPx())
+                    }
                     else -> draw(leg.startMs, leg.endMs, if (dim) Palette.lift.copy(alpha = 0.3f) else Palette.lift, 2.dp.toPx(), dashed = true)
                 }
             }

@@ -31,6 +31,8 @@ import dev.skitracker.core.AirtimeDetector
 import dev.skitracker.core.GpsFix
 import dev.skitracker.core.Jump
 import dev.skitracker.core.LiveClassifier
+import dev.skitracker.core.MotionProcessor
+import dev.skitracker.core.MotionSample
 import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
 import dev.skitracker.core.SessionCsv
@@ -41,7 +43,8 @@ import java.io.FileOutputStream
 
 /**
  * Foreground service that records GPS (1 Hz), barometer (averaged to 1 Hz) and the accelerometer
- * (50 Hz, fed straight into the jump detector; only detected jumps are stored).
+ * and gyroscope (50 Hz, fed straight into the jump detector and [MotionProcessor]; only jumps
+ * and 5 Hz motion slices are stored).
  *
  * Everything runs on one background HandlerThread, so the in-memory lists need no locking.
  * Data is appended to CSV as it arrives, so a crash or kill loses at most a few seconds.
@@ -55,13 +58,16 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private val gps = ArrayList<GpsFix>()
     private val baro = ArrayList<PressureSample>()
     private val jumps = ArrayList<Jump>()
+    private val motion = ArrayList<MotionSample>()
     private val airtime = AirtimeDetector()
+    private var motionProc = MotionProcessor()
     private val live = LiveClassifier()
     private var player: CuePlayer? = null
 
     private var gpsOut: BufferedWriter? = null
     private var baroOut: BufferedWriter? = null
     private var jumpsOut: BufferedWriter? = null
+    private var motionOut: BufferedWriter? = null
     /** Optional full-rate raw sensor log (Settings → raw log). Off by default. */
     private var rawOut: RawLog.Writer? = null
 
@@ -111,6 +117,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         gpsOut = writer(File(dir, SessionStore.GPS), SessionCsv.GPS_HEADER)
         baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
         jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
+        motionOut = writer(File(dir, SessionStore.MOTION), SessionCsv.MOTION_HEADER)
         player = CuePlayer(this).also { if (Settings.audio(this) == AudioMode.VOICE) it.prepareVoice() }
         saver = Settings.batterySaver(this)
         gpsSlow = false
@@ -122,7 +129,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         pressure?.let { sm.registerListener(this, it, 200_000, handler) }
         accel?.let { sm.registerListener(this, it, 20_000, handler) }
-        if (raw) sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)?.let { sm.registerListener(this, it, 20_000, handler) }
+        // Turns and the map line between GPS points. Runs all day: switching it off on lifts would
+        // save very little and miss the start of runs, since the live state lags.
+        val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        gyro?.let { sm.registerListener(this, it, 20_000, handler) }
+        motionProc = MotionProcessor(hasGyro = gyro != null)
 
         val lm = getSystemService(Context.LOCATION_SERVICE) as LocationManager
         // Ask for 5 Hz; phones whose GPS chip tops out at 1 Hz just deliver 1 Hz.
@@ -151,11 +162,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         airtime.flush()?.let(::addJump)
         flushBaroBucket()
-        listOf(gpsOut, baroOut, jumpsOut).forEach { runCatching { it?.close() } }
+        listOf(gpsOut, baroOut, jumpsOut, motionOut).forEach { runCatching { it?.close() } }
         runCatching { rawOut?.close() }
-        gpsOut = null; baroOut = null; jumpsOut = null; rawOut = null
+        gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null
 
-        val summary = SkiAnalyzer.analyze(gps, baro, jumps)
+        val summary = SkiAnalyzer.analyze(gps, baro, jumps, motion)
         TrackingState.update { it.copy(recording = false, summary = summary) }
 
         player?.release()
@@ -240,7 +251,16 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
                 live.onAccel(tMs, x, y, z)
                 airtime.onSample(tMs, x, y, z)?.let(::addJump)
+                motionProc.onAccel(bootWallMs * 1000 + event.timestamp / 1000, x, y, z)?.let {
+                    motion += it
+                    motionOut?.apply { write(SessionCsv.motionLine(it)); newLine() }
+                }
             }
+
+            Sensor.TYPE_GYROSCOPE -> motionProc.onGyro(
+                bootWallMs * 1000 + event.timestamp / 1000,
+                event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
+            )
 
             Sensor.TYPE_PRESSURE -> {
                 if (baroBucketStart < 0) baroBucketStart = tMs
@@ -284,9 +304,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private val refresh = object : Runnable {
         override fun run() {
             if (!recording) return
-            listOf(gpsOut, baroOut).forEach { runCatching { it?.flush() } }
+            listOf(gpsOut, baroOut, motionOut).forEach { runCatching { it?.flush() } }
             runCatching { rawOut?.flush() }
-            val s = SkiAnalyzer.analyze(gps, baro, jumps)
+            val s = SkiAnalyzer.analyze(gps, baro, jumps, motion)
             val alt = s.track.lastOrNull()?.altM ?: Double.NaN
             TrackingState.update { it.copy(summary = s, currentAltM = alt) }
             val u = Units.fromPrefs(this@TrackingService)

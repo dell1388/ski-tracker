@@ -57,7 +57,12 @@ data class SessionSummary(
     val legs: List<Leg>,
     val track: List<TrackPoint>,
     val altitudeSource: AltitudeSource,
+    /** Turns anywhere in the day (see TurnDetector); empty for days recorded without motion data. */
+    val turns: List<Turn> = emptyList(),
+    val force: ForceTrace = ForceTrace.EMPTY,
 ) {
+    /** Turn and g-force data exists for this day. */
+    val hasMotion: Boolean get() = !force.isEmpty
     val runs: List<Leg> get() = legs.filter { it.type == LegType.RUN }
     val lifts: List<Leg> get() = legs.filter { it.type == LegType.LIFT }
 

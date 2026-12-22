@@ -6,6 +6,7 @@ import androidx.core.content.FileProvider
 import dev.skitracker.core.Edit
 import dev.skitracker.core.Edits
 import dev.skitracker.core.Gpx
+import dev.skitracker.core.MotionSample
 import dev.skitracker.core.SessionCsv
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.SkiAnalyzer
@@ -23,6 +24,7 @@ object SessionStore {
     const val GPS = "gps.csv"
     const val BARO = "baro.csv"
     const val JUMPS = "jumps.csv"
+    const val MOTION = "motion.csv"
     const val RAW = "raw.bin.gz"
 
     private val cache = ConcurrentHashMap<String, SessionSummary>()
@@ -68,9 +70,14 @@ object SessionStore {
             read(GPS, SessionCsv::parseGps),
             read(BARO, SessionCsv::parseBaro),
             read(JUMPS, SessionCsv::parseJumps),
+            read(MOTION, SessionCsv::parseMotion),
         ).let { if (it.startMs == 0L) it.copy(startMs = id.toLongOrNull() ?: 0L) else it }
         return s
     }
+
+    /** The day's motion slices, for shaping the map line. Empty for days recorded before 0.15. */
+    fun motion(ctx: Context, id: String): List<MotionSample> =
+        File(dir(ctx, id), MOTION).takeIf { it.exists() }?.useLines { SessionCsv.parseMotion(it) } ?: emptyList()
 
     // ---- demo days ---------------------------------------------------------------------
     private const val DEMO_MARK = "demo"
@@ -97,6 +104,10 @@ object SessionStore {
             File(dir, JUMPS).bufferedWriter().use { w ->
                 w.write(SessionCsv.JUMPS_HEADER); w.newLine()
                 d.jumps.forEach { w.write(SessionCsv.jumpLine(it)); w.newLine() }
+            }
+            File(dir, MOTION).bufferedWriter().use { w ->
+                w.write(SessionCsv.MOTION_HEADER); w.newLine()
+                d.motion.forEach { w.write(SessionCsv.motionLine(it)); w.newLine() }
             }
             File(dir, "pistes.json").writeText(d.pistesJson)
             File(dir, DEMO_MARK).writeText("Made-up day for trying the charts. Never uploaded.\n")

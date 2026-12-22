@@ -17,13 +17,15 @@ import dev.skitracker.core.Insights
 import dev.skitracker.core.LegTrails
 import dev.skitracker.core.RunInsight
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.TurnStats
 import kotlin.math.roundToInt
 
 /** One run in detail: numbers, profile down the run, speed down the run, where it was. */
 @Composable
-internal fun RunScreen(s: SessionSummary, run: RunInsight, trail: LegTrails?, units: Units, onBack: () -> Unit) {
+internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: LegTrails?, units: Units, onBack: () -> Unit) {
     val leg = run.leg
     val profile = remember(s, leg) { Insights.runProfile(s, leg) }
+    val turns = remember(s, leg) { TurnStats.of(s, leg) }
     val distFmt: (Double) -> String = { if (units.imperial) "%.1f mi".format(it / 1609.344) else "%.1f km".format(it / 1000) }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
@@ -48,7 +50,7 @@ internal fun RunScreen(s: SessionSummary, run: RunInsight, trail: LegTrails?, un
                     "Vert / min" to units.alt(run.verticalPerMin),
                     "Jumps" to "${leg.jumps.size}",
                     "Best air" to (leg.jumps.maxOfOrNull { it.airtimeS }?.let { "%.2f s".format(it) } ?: "–"),
-                ),
+                ) + if (s.hasMotion) motionTiles(turns, units) else emptyList(),
             )
         }
         item {
@@ -63,13 +65,17 @@ internal fun RunScreen(s: SessionSummary, run: RunInsight, trail: LegTrails?, un
                 DistanceAxis(profile.second, distFmt)
             }
         }
-        item { TrackMap(s, highlight = leg) }
+        if (s.hasMotion) {
+            item { ForceChart(s, leg, distFmt) }
+            item { TurnStrip(leg, turns) }
+        }
+        item { TrackMap(s, id, highlight = leg) }
         item { MakeSegment(s, leg, trail?.label ?: "Run ${run.no} section", units) }
     }
 }
 
 @Composable
-private fun DistanceAxis(pts: List<ChartPoint>, fmt: (Double) -> String) {
+internal fun DistanceAxis(pts: List<ChartPoint>, fmt: (Double) -> String) {
     if (pts.isEmpty()) return
     Row {
         Text("top", color = Palette.muted, fontSize = 12.sp, modifier = androidx.compose.ui.Modifier.weight(1f))

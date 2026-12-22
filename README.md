@@ -9,6 +9,10 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Vertical** (per run and total), **distance**, **top speed**, **average speed** (moving time only).
 - **Time on runs vs lifts**, peak and base altitude.
 - **Jumps**: airtime from the accelerometer (freefall ≥ 0.2 s followed by a landing impact ≥ 1.6 g), landing g.
+- **Turns** (estimates): count, left/right, time per turn, radius, rhythm. From the gyroscope, whatever way the phone sits: "up" is the running average of the accelerometer carried through rotations, and a turn is a heading swing of 15° or more that reverses. Skating, lifts and spins are left out by speed, slope and jumps. A jacket pocket follows short turns less well than a trouser pocket.
+- **G-force** (estimates): the length of the smoothed force vector. Average and strongest turn, g down each run, hardest bump. 1 g is standing still.
+- **Fatigue trend**: speed, turn force and rhythm of the last third of the day's runs against the first third, evened out for steepness. A performance trend, not a health reading. "Fading" needs two of the three clearly down.
+- **Map line**: every GPS fix on runs, with the curve between fixes filled in from the motion sensors to 5 points a second (`TrackFill`). Drawing only: stats and GPX use the real fixes. Falls back to a smooth curve where sensors and GPS disagree.
 - **Trail matching**: runs snap to named OpenStreetMap downhill pistes (with difficulty), lifts to aerialways. A run that crosses trails reads "Upper Ridge → Lower Gulch". Piste data is fetched once per day from the Overpass API when you open it, then cached.
 - **Lift vs ski time**: ride time and queue time per lift, time skiing / on lifts / in line / other, and % of the day actually skiing.
 - **Season view** (July–June seasons): totals, best runs (fastest, most vertical, longest, biggest air, biggest day), top 5 by speed, and every named trail compared across days (fastest, quickest descent, each run listed).
@@ -26,18 +30,18 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Charts and analysis** per day: highlights, track map (runs numbered), speed over the day, runs compared (vertical / top / avg speed / steepest pitch / time), time at speed, vertical by hour. Tap a run for its profile, speed down the run, average and steepest pitch, vertical per minute. Season: vertical and top speed by day, and time down each run on the same trail.
 - **Demo data** (Settings or empty Days tab): 5 made-up days at "Demo Peak" with lifts, named trails, lift lines, lunch and jumps (`DemoData` in core). Marked demo, never uploaded.
 - GPX export.
-- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats.
+- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats. `MotionProcessor.replay` rebuilds the turn and force data from it.
 
 ## How
 | Sensor | Rate | Used for |
 |---|---|---|
 | GPS | 5 Hz requested (1 Hz on phones whose chip caps there) | position, doppler speed, absolute altitude anchor |
 | Barometer | averaged to 1 Hz | altitude shape (much smoother than GPS); GPS corrects weather drift via a 20-min rolling-median offset |
-| Accelerometer | 50 Hz | jump detection (streamed; only jumps are stored) |
+| Accelerometer + gyroscope | 50 Hz | jumps, turns, g-force, map line (streamed; jumps and 5 Hz motion slices are stored) |
 
 No barometer → falls back to median-filtered GPS altitude.
 
-Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`); summaries are recomputed on load, so analyzer improvements apply to old days.
+Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`, `motion.csv`); summaries are recomputed on load, so analyzer improvements apply to old days.
 
 ## Layout
 - `core/` – pure Kotlin analytics (`SkiAnalyzer`, `AirtimeDetector`, `TrailMatcher`, `Overpass`, `Season`, CSV/GPX). Unit-tested against a simulated ski day (noise, weather drift, GPS speed glitch, injected jumps).

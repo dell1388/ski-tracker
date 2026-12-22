@@ -29,6 +29,7 @@ object DemoData {
         val jumps: List<Jump>,
         /** Overpass-format JSON of the mountain's trails and lifts (pistes.json). */
         val pistesJson: String,
+        val motion: List<MotionSample> = emptyList(),
     )
 
     /** Days at 9:00 local time, one per [everyDays], ending at [lastDayStartMs]. */
@@ -249,6 +250,11 @@ object DemoData {
         val gps = ArrayList<GpsFix>()
         val baro = ArrayList<PressureSample>()
         val jumps = ArrayList<Jump>()
+        val motion = ArrayList<MotionSample>()
+        // Separate randomness, so adding motion data left the rest of each day as it was.
+        val mrnd = Random(startMs)
+        /** How much the skier tires by the end: every other day a lot, otherwise not at all. */
+        val fade = if (startMs / 86_400_000L / 4 % 2 == 0L) 0.3 else 0.0
         var t = 0L // seconds since start
         val base = m.lifts[m.start].bottom
         val car = P(base.x + 90.0, base.y - 120.0, base.alt - 5)
@@ -264,8 +270,43 @@ object DemoData {
             return sqrt(-2 * ln(u)) * cos(2 * PI * rnd.nextDouble())
         }
 
+        /** A second of motion data: linked turns while [skiing], quiet otherwise. */
+        fun move(tMs: Long, speed: Double) {
+            for (i in 0 until 5) {
+                val at = tMs + i * 200L
+                var yaw = 4 * (mrnd.nextDouble() - 0.5)
+                var load = 1.0
+                if (speed >= 3 && skiing) {
+                    if (at >= turnEnd) {
+                        val tired = fade * t / dayS
+                        val jitter = 0.08 + 0.7 * tired
+                        turnStart = at
+                        turnEnd = at + ((1.5 + 1.0 * paceShare) * 1000 * (1 + jitter * (2 * mrnd.nextDouble() - 1) * 1.7)).toLong().coerceAtLeast(500)
+                        turnLeft = !turnLeft
+                        swing = (75 + 20 * mrnd.nextDouble()) * (1 - tired)
+                    }
+                    val d = (turnEnd - turnStart) / 1000.0
+                    val u = ((at - turnStart) / 1000.0 / d).coerceIn(0.0, 1.0)
+                    val dps = swing * PI / 2 / d * sin(PI * u)
+                    yaw += if (turnLeft) dps else -dps
+                    // Skidding bleeds off part of the sideways force.
+                    val side = 0.75 * speed * Math.toRadians(dps) / 9.81
+                    load = sqrt(1 + side * side) + 0.04 * (mrnd.nextDouble() - 0.5)
+                }
+                val knock = if (skiing) 0.3 + 0.5 * mrnd.nextDouble() + (if (mrnd.nextDouble() < 0.004) 1.5 else 0.0) else 0.05
+                motion += MotionSample(at, yaw, load, load + knock)
+            }
+        }
+        var skiing = false
+        var turnStart = 0L
+        var turnEnd = 0L
+        var turnLeft = false
+        var swing = 0.0
+        var paceShare = 0.5
+
         fun tick(speed: Double) {
             val tMs = startMs + t * 1000
+            move(tMs, speed)
             val lat = m.lat0 + (y + 3 * gauss()) / 111_320.0
             val lon = m.lon0 + (x + 3 * gauss()) / kx
             val acc = 4.0 + 4 * rnd.nextDouble()
@@ -340,13 +381,15 @@ object DemoData {
             val skill = when (hardest) {
                 "novice" -> 6.0; "easy" -> 9.0; "intermediate" -> 12.0; "advanced" -> 12.5; else -> 11.0
             }
-            val pace = skill * (0.85 + 0.3 * rnd.nextDouble())
+            val pace = skill * (0.85 + 0.3 * rnd.nextDouble()) * (1 - fade * t / dayS)
+            paceShare = (pace / 14).coerceIn(0.2, 1.0)
             val stopAt = if (rnd.nextDouble() < 0.4) rnd.nextDouble() * 0.7 + 0.15 else -1.0
             val nJumps = if (hardest in setOf("advanced", "expert", "extreme", "intermediate", "freeride")) rnd.nextInt(3) else 0
             val jumpAt = List(nJumps) { 0.1 + 0.8 * rnd.nextDouble() }.sorted().toMutableList()
             var stopped = false
             val path = nodes.map { m.node[it] }
             walkTo(path.first(), 1.5) // from the top station to where the trail begins
+            skiing = true
             if (path.size >= 2) follow(
                 path,
                 speed = { (pace * (1 + 0.25 * sin(t / 6.0 * PI).let { it * it }) + 1.5 * gauss()).coerceIn(3.0, 27.0) },
@@ -363,6 +406,7 @@ object DemoData {
                     jumps += Jump(take, take + (air * 1000).toLong(), 1.8 + 2.4 * rnd.nextDouble())
                 }
             }
+            skiing = false
             walkTo(m.lifts[to].bottom, 1.3) // skate over to the lift
         }
 
@@ -411,7 +455,7 @@ object DemoData {
             }
             walkTo(car)
             stand(30)
-            return Day(startMs, gps, baro, jumps, m.json)
+            return Day(startMs, gps, baro, jumps, m.json, motion)
         }
     }
 }

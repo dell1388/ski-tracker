@@ -40,6 +40,7 @@ object SkiAnalyzer {
         gps: List<GpsFix>,
         baro: List<PressureSample> = emptyList(),
         jumps: List<Jump> = emptyList(),
+        motion: List<MotionSample> = emptyList(),
         cfg: Config = Config(),
     ): SessionSummary {
         val fixes = gps
@@ -55,7 +56,10 @@ object SkiAnalyzer {
         }
 
         val legs = withWaits(segment(track, cfg).mapNotNull { (a, b) -> buildLeg(track, a, b, jumps, cfg) }, cfg)
-        return SessionSummary(fixes.first().tMs, fixes.last().tMs, legs, track, source)
+        return SessionSummary(
+            fixes.first().tMs, fixes.last().tMs, legs, track, source,
+            TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion),
+        )
     }
 
     /** Queue time = gap between the previous leg's end and the lift's trimmed start. */

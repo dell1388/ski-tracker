@@ -195,6 +195,8 @@ internal fun RunTable(
         add(Col("Time", RunSort.DURATION, 60.dp))
         add(Col("Steep", RunSort.STEEPEST, 52.dp))
         add(Col("Air", RunSort.AIR, 52.dp))
+        add(Col("Turns", RunSort.TURNS, 56.dp))
+        add(Col("Force", RunSort.FORCE, 56.dp))
     }
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 6.dp)) {
@@ -222,6 +224,8 @@ internal fun RunTable(
                     Units.duration(leg.durationS),
                     "${r.steepestDeg.roundToInt()}°",
                     if (leg.jumps.isEmpty()) "–" else "%.1fs".format(r.bestAirS),
+                    if (r.turns == 0) "–" else "${r.turns}",
+                    gText(r.turnG),
                 )
                 Row(Modifier.clickable { onOpen(r) }.padding(horizontal = 8.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
                     cells.forEachIndexed { i, v ->

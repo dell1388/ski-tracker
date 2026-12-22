@@ -144,6 +144,16 @@ object Insights {
         return alt to spd
     }
 
+    /** Smoothed g-force against distance down one run: x = metres from the top. */
+    fun forceProfile(s: SessionSummary, leg: Leg): List<ChartPoint> {
+        val pts = s.track.filter { it.tMs in leg.startMs..leg.endMs }
+        if (pts.size < 2) return emptyList()
+        val t = LongArray(pts.size) { pts[it].tMs }
+        val d = DoubleArray(pts.size)
+        for (i in 1 until pts.size) d[i] = d[i - 1] + Geo.distanceM(pts[i - 1].lat, pts[i - 1].lon, pts[i].lat, pts[i].lon)
+        return s.force.range(leg.startMs, leg.endMs).map { ChartPoint(Filters.interp(t, d, s.force.tMs[it]), s.force.loadG[it].toDouble()) }
+    }
+
     /** Track projected to local metres (x east, y north) for drawing a map without tiles. */
     fun projected(points: List<TrackPoint>): List<ChartPoint> {
         if (points.isEmpty()) return emptyList()
@@ -163,6 +173,11 @@ object Insights {
         out += "Steepest pitch: run ${steep.no}, ${steep.steepestPitchDeg.toInt()}°"
         val biggest = runs.maxBy { it.leg.verticalM }
         out += "Most vertical: run ${biggest.no}"
+        if (s.turns.isNotEmpty()) {
+            val force = runs.maxBy { TurnStats.of(s, it.leg).strongestG }
+            val g = TurnStats.of(s, force.leg).strongestG
+            if (g > 1) out += "Strongest turn: run ${force.no}, about ${"%.1f".format(g)} g"
+        }
         val byHour = verticalByHour(s, zone)
         byHour.maxByOrNull { it.y }?.let { out += "Busiest hour: ${it.x.toInt()}:00" }
         if (s.liftCount > 0) {

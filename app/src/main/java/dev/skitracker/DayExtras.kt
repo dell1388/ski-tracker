@@ -75,7 +75,7 @@ private fun doing(s: SessionSummary, spans: List<dev.skitracker.core.Span>, trai
 
 /** The day's map with a slider (and play) that moves a dot through the day. */
 @Composable
-internal fun DayReplay(s: SessionSummary, trails: List<LegTrails?>?, units: Units) {
+internal fun DayReplay(id: String, s: SessionSummary, trails: List<LegTrails?>?, units: Units) {
     if (s.track.size < 2) return
     val t0 = s.track.first().tMs
     val span = (s.track.last().tMs - t0).coerceAtLeast(1)
@@ -96,7 +96,7 @@ internal fun DayReplay(s: SessionSummary, trails: List<LegTrails?>?, units: Unit
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        TrackMap(s, marker = p, title = if (active) "Replay" else "Map")
+        TrackMap(s, id, marker = p, title = if (active) "Replay" else "Map")
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (p != null) {

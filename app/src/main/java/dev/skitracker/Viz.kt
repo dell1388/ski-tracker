@@ -42,6 +42,7 @@ import dev.skitracker.core.Leg
 import dev.skitracker.core.LegType
 import dev.skitracker.core.RunInsight
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.TurnStats
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -172,13 +173,14 @@ fun SpeedOverDay(s: SessionSummary, units: Units) {
     }
 }
 
-private enum class RunMetric(val label: String) { VERTICAL("Vertical"), TOP("Top speed"), AVG("Avg speed"), PITCH("Steepest"), TIME("Time") }
+private enum class RunMetric(val label: String) { VERTICAL("Vertical"), TOP("Top speed"), AVG("Avg speed"), PITCH("Steepest"), TIME("Time"), TURNS("Turns"), FORCE("Turn force") }
 
 /** Every run side by side, by a metric you pick. */
 @Composable
-fun RunComparison(runs: List<RunInsight>, units: Units) {
+fun RunComparison(s: SessionSummary, runs: List<RunInsight>, units: Units) {
     if (runs.isEmpty()) return
     var metric by remember { mutableStateOf(RunMetric.VERTICAL) }
+    val stats = remember(s, runs) { runs.map { TurnStats.of(s, it.leg) } }
     val values = runs.map {
         when (metric) {
             RunMetric.VERTICAL -> it.leg.verticalM
@@ -186,6 +188,8 @@ fun RunComparison(runs: List<RunInsight>, units: Units) {
             RunMetric.AVG -> it.leg.avgSpeedMps
             RunMetric.PITCH -> it.steepestPitchDeg
             RunMetric.TIME -> it.leg.durationS
+            RunMetric.TURNS -> stats[it.no - 1].count.toDouble()
+            RunMetric.FORCE -> stats[it.no - 1].avgTurnG
         }
     }
     val fmt: (Double) -> String = when (metric) {
@@ -193,11 +197,13 @@ fun RunComparison(runs: List<RunInsight>, units: Units) {
         RunMetric.TOP, RunMetric.AVG -> { v -> units.speedShort(v) }
         RunMetric.PITCH -> { v -> "${v.roundToInt()}°" }
         RunMetric.TIME -> { v -> "${(v / 60).roundToInt()}m" }
+        RunMetric.TURNS -> { v -> "${v.roundToInt()}" }
+        RunMetric.FORCE -> { v -> "%.1f".format(v) }
     }
     val best = if (metric == RunMetric.TIME) values.indexOf(values.min()) else values.indexOf(values.max())
     ChartCard("Runs compared", "best: run ${best + 1}") {
         LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(RunMetric.entries.toList()) { m ->
+            items(RunMetric.entries.filter { s.turns.isNotEmpty() || (it != RunMetric.TURNS && it != RunMetric.FORCE) }) { m ->
                 FilterChip(selected = metric == m, onClick = { metric = m }, label = { Text(m.label, fontSize = 12.sp) })
             }
         }

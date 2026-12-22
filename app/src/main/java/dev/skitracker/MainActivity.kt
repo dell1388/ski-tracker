@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.skitracker.core.Cue
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.TurnStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -259,7 +260,10 @@ private fun LiveScreen(live: LiveState, units: Units) {
                 "Distance" to units.dist(s?.runDistanceM ?: 0.0),
                 "Lifts" to "${s?.liftCount ?: 0}",
                 "Jumps" to "${s?.jumpCount ?: 0}",
-            ),
+            ) + if (s != null && s.turns.isNotEmpty()) {
+                val st = remember(s) { TurnStats.ofDay(s) }
+                listOf("Turns" to "${st.count}", "Strongest turn" to gText(st.strongestG))
+            } else emptyList(),
         )
         val gpsText = if (live.gpsFixes == 0) "Waiting for GPS…" else "GPS ±${live.lastAccuracyM.toInt()} m"
         Text(

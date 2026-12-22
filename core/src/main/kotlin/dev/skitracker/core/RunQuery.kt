@@ -27,6 +27,8 @@ enum class RunSort(val label: String, val highFirst: Boolean) {
     DURATION("Duration", false),
     STEEPEST("Steepest", true),
     AIR("Air", true),
+    TURNS("Turns", true),
+    FORCE("Turn force", true),
 }
 
 /** Personal bests a run holds on its trail. */
@@ -46,6 +48,9 @@ data class RunItem(
     val steepestDeg: Double,
     /** Ski area name, when known. */
     val area: String?,
+    /** Turn count and average turn force; 0 for days without motion data. */
+    val turns: Int = 0,
+    val turnG: Double = 0.0,
 ) {
     val bestAirS: Double get() = leg.jumps.maxOfOrNull { it.airtimeS } ?: 0.0
     val trailKey: String? get() = trail?.takeUnless { it.startsWith("Unnamed") }?.trim()?.lowercase()
@@ -73,9 +78,10 @@ object RunQuery {
             if (leg.type != LegType.RUN) return@mapIndexedNotNull null
             n++
             val t = rec.trails?.getOrNull(i)
+            val ts = TurnStats.of(rec.summary, leg)
             RunItem(
                 rec.id, rec.summary.startMs, n, leg, t?.primary?.name, t?.label, Grade.of(t?.primary?.detail),
-                insights[leg]?.steepestPitchDeg ?: 0.0, area,
+                insights[leg]?.steepestPitchDeg ?: 0.0, area, ts.count, ts.avgTurnG,
             )
         }
     }
@@ -89,6 +95,8 @@ object RunQuery {
         RunSort.DURATION -> r.leg.durationS
         RunSort.STEEPEST -> r.steepestDeg
         RunSort.AIR -> r.bestAirS
+        RunSort.TURNS -> r.turns.toDouble()
+        RunSort.FORCE -> r.turnG
     }
 
     /**

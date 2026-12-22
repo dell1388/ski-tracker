@@ -9,6 +9,7 @@ import java.util.Locale
  *  gps.csv:   t_ms,lat,lon,alt_m,speed_mps,acc_m,vacc_m
  *  baro.csv:  t_ms,hpa
  *  jumps.csv: takeoff_ms,land_ms,landing_g
+ *  motion.csv: t_ms,yaw_dps,load_g,peak_g (5 Hz, see MotionProcessor)
  */
 object SessionCsv {
     const val GPS_HEADER = "t_ms,lat,lon,alt_m,speed_mps,acc_m,vacc_m"
@@ -49,6 +50,22 @@ object SessionCsv {
             c[0].toLongOrNull() ?: return@mapNotNull null,
             c[1].toLongOrNull() ?: return@mapNotNull null,
             c[2].toDoubleOrNull() ?: return@mapNotNull null,
+        )
+    }.toList()
+
+    const val MOTION_HEADER = "t_ms,yaw_dps,load_g,peak_g"
+
+    fun motionLine(m: MotionSample): String = String.format(
+        Locale.US, "%d,%s,%.2f,%.1f", m.tMs, if (m.yawDps.isNaN()) "" else "%.1f".format(Locale.US, m.yawDps), m.loadG, m.peakG,
+    )
+
+    fun parseMotion(lines: Sequence<String>): List<MotionSample> = rows(lines).mapNotNull { c ->
+        if (c.size < 4) return@mapNotNull null
+        MotionSample(
+            c[0].toLongOrNull() ?: return@mapNotNull null,
+            c[1].toDoubleOrNull() ?: Double.NaN,
+            c[2].toDoubleOrNull() ?: return@mapNotNull null,
+            c[3].toDoubleOrNull() ?: return@mapNotNull null,
         )
     }.toList()
 
