@@ -283,15 +283,18 @@ object DemoData {
                         turnStart = at
                         turnEnd = at + ((1.5 + 1.0 * paceShare) * 1000 * (1 + jitter * (2 * mrnd.nextDouble() - 1) * 1.7)).toLong().coerceAtLeast(500)
                         turnLeft = !turnLeft
-                        swing = (75 + 20 * mrnd.nextDouble()) * (1 - tired)
+                        swingFrom = heading
+                        swingTo = (if (turnLeft) 1 else -1) * (38 + 10 * mrnd.nextDouble()) * (1 - tired)
                     }
                     val d = (turnEnd - turnStart) / 1000.0
                     val u = ((at - turnStart) / 1000.0 / d).coerceIn(0.0, 1.0)
-                    val dps = swing * PI / 2 / d * sin(PI * u)
-                    yaw += if (turnLeft) dps else -dps
+                    heading = swingFrom + (swingTo - swingFrom) * (1 - cos(PI * u)) / 2
+                    val dps = (swingTo - swingFrom) * PI / 2 / d * sin(PI * u)
+                    yaw += dps
+                    side = side * 0.99 + speed * 0.2 * sin(Math.toRadians(heading))
                     // Skidding bleeds off part of the sideways force.
-                    val side = 0.75 * speed * Math.toRadians(dps) / 9.81
-                    load = sqrt(1 + side * side) + 0.04 * (mrnd.nextDouble() - 0.5)
+                    val push = 0.75 * speed * Math.toRadians(dps) / 9.81
+                    load = sqrt(1 + push * push) + 0.04 * (mrnd.nextDouble() - 0.5)
                 }
                 val knock = if (skiing) 0.3 + 0.5 * mrnd.nextDouble() + (if (mrnd.nextDouble() < 0.004) 1.5 else 0.0) else 0.05
                 motion += MotionSample(at, yaw, load, load + knock)
@@ -301,14 +304,24 @@ object DemoData {
         var turnStart = 0L
         var turnEnd = 0L
         var turnLeft = false
-        var swing = 0.0
+        /** Heading off the trail's line (degrees, left positive) and the swing this turn makes. */
+        var heading = 0.0
+        var swingFrom = 0.0
+        var swingTo = 0.0
+        /** Metres left of the trail's line, from the same turns as the motion data. */
+        var side = 0.0
+        // GPS error drifts slowly; it doesn't jump about from fix to fix.
+        var driftX = 0.0
+        var driftY = 0.0
+        fun drift(d: Double) = d * 0.975 + 2.5 * 0.22 * (mrnd.nextDouble() + mrnd.nextDouble() + mrnd.nextDouble() - 1.5) * 2
         var paceShare = 0.5
 
         fun tick(speed: Double) {
             val tMs = startMs + t * 1000
             move(tMs, speed)
-            val lat = m.lat0 + (y + 3 * gauss()) / 111_320.0
-            val lon = m.lon0 + (x + 3 * gauss()) / kx
+            driftX = drift(driftX); driftY = drift(driftY)
+            val lat = m.lat0 + (y + driftY + 0.4 * gauss()) / 111_320.0
+            val lon = m.lon0 + (x + driftX + 0.4 * gauss()) / kx
             val acc = 4.0 + 4 * rnd.nextDouble()
             gps += GpsFix(tMs, lat, lon, alt + 6 * gauss(), (speed + 0.3 * gauss()).coerceAtLeast(0.0), acc, acc * 1.6)
             val sea = 1013.25 + drift * (t / dayS)
@@ -390,10 +403,11 @@ object DemoData {
             val path = nodes.map { m.node[it] }
             walkTo(path.first(), 1.5) // from the top station to where the trail begins
             skiing = true
+            side = 0.0; heading = 0.0
             if (path.size >= 2) follow(
                 path,
                 speed = { (pace * (1 + 0.25 * sin(t / 6.0 * PI).let { it * it }) + 1.5 * gauss()).coerceIn(3.0, 27.0) },
-                lateral = { along -> 9.0 * sin(along / 35.0 * PI) }, // turns
+                lateral = { side }, // turns
             ) { frac ->
                 if (!stopped && stopAt > 0 && frac >= stopAt) {
                     stopped = true

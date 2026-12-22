@@ -142,7 +142,7 @@ object TrackFill {
             }
             // Turn the sensor path onto the GPS path, a window at a time.
             val agree = DoubleArray(n - 1); val ox = DoubleArray(n - 1); val oy = DoubleArray(n - 1)
-            var sum = 0.0; var cnt = 0
+            val seen = ArrayList<Double>()
             for (i in 0 until n - 1) {
                 if (!usable[i]) continue
                 var re = 0.0; var im = 0.0; var a = 0.0; var b = 0.0
@@ -157,9 +157,10 @@ object TrackFill {
                 if (len < 1e-9 || a < 1e-9 || b < 1e-9) continue
                 agree[i] = len / sqrt(a * b)
                 ox[i] = re / len; oy[i] = im / len
-                sum += agree[i]; cnt++
+                seen += agree[i]
             }
-            return Try(dx, dy, agree, ox, oy, if (cnt > 0) sum / cnt else 0.0)
+            return Try(dx, dy, agree, ox, oy, // The median, so a few bad stretches don't speak for the whole run.
+                if (seen.isEmpty()) 0.0 else Filters.median(seen.toDoubleArray(), 0, seen.size))
         }
 
         // Swing size, then delay, then swing size again with that delay.
