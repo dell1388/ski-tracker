@@ -49,7 +49,7 @@ class ZoomUiTest {
 
     @Test fun a_day() {
         openDay()
-        shot("01-day-full")
+        Thread.sleep(1500); shot("01-day-full")
         val whole = ends(); assertTrue(full())
         // One finger up over the graph scrolls the page and leaves the graph alone.
         var y = top("altitude")
@@ -100,7 +100,7 @@ class ZoomUiTest {
     @Test fun b_run() {
         openDay()
         to(hasText("Run 1 ", substring = true)); rule.onAllNodesWithText("Run 1 ", substring = true)[0].performClick()
-        rule.waitUntil(20_000) { rule.onAllNodesWithTag("profile").fetchSemanticsNodes().isNotEmpty() }
+        rule.waitUntil(20_000) { rule.onAllNodesWithText("← Day").fetchSemanticsNodes().isNotEmpty() }
         list().performScrollToNode(hasTestTag("run speed")); rule.waitForIdle(); shot("10-run-full")
         rule.onNodeWithTag("run speed").performTouchInput { pinchOut() }; rule.waitForIdle()
         assertFalse(full()); log("run ${ends()}"); shot("11-run-zoomed")
@@ -127,7 +127,8 @@ class ZoomUiTest {
         rule.onNodeWithText("Speed").performClick(); rule.waitForIdle(); Thread.sleep(800); shot("22-heat-speed")
         rule.onNodeWithTag("heat map").performTouchInput { pinch(Offset(centerX - 60, centerY), Offset(centerX - 260, centerY), Offset(centerX + 60, centerY), Offset(centerX + 260, centerY), 500) }
         rule.waitForIdle(); assertEquals(y, top("heat map"), 1f); Thread.sleep(6000); shot("23-heat-speed-zoomed")
-        rule.onNodeWithText("Most skied").performClick(); rule.waitForIdle(); Thread.sleep(1500); shot("24-heat-runs-zoomed")
+        rule.onNodeWithText("Most skied").performClick(); rule.waitForIdle()
+        assertTrue("tapped spot kept after zoom", rule.onAllNodesWithText("Tap a trail", substring = true).fetchSemanticsNodes().isEmpty()); Thread.sleep(1500); shot("24-heat-runs-zoomed")
         rule.onNodeWithTag("heat map").performTouchInput { swipeUp(startY = bottom - 20, endY = top + 20, durationMillis = 600) }; rule.waitForIdle()
         assertTrue("page scrolls over the map", rule.onAllNodesWithTag("heat map").fetchSemanticsNodes().isEmpty() || top("heat map") < y - 100)
     }
