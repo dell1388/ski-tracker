@@ -36,23 +36,18 @@ for _ in range(40):
     if find("Added"): break
     time.sleep(2)
 shot("demo")
-def day(idx):
-    tap("Days", True); time.sleep(4); shot("days")
-    y = [700, 1050][idx]
-    shell(f"input tap 540 {y}"); time.sleep(6)
-    for i in range(11): shot(f"day{idx}-{i}"); swipe()
-day(0)
-if not tap("Run 3", scroll=False, tries=1):
-    shell("input tap 540 1200"); time.sleep(3)
-time.sleep(4)
+tap("Days", True); time.sleep(4); shell("input tap 540 380"); time.sleep(6)
+for i in range(16):
+    x = dump()
+    if "Fatigue trend" in x: shot(f"fade{i}")
+    if 'text="Run 1 ' in x or 'text="Run 2 ' in x: break
+    swipe()
+shot("list")
+if not tap("Run 2 ", tries=1): tap("Run 1 ", tries=2)
+time.sleep(5)
 for i in range(6): shot(f"run-{i}"); swipe()
-shell("input keyevent BACK"); time.sleep(2); shell("input keyevent BACK"); time.sleep(2)
-# A real recording on emulated sensors.
-tap("Record", True); time.sleep(2); tap("START", True); tap("Start anyway", tries=3); time.sleep(3)
-lat = 39.6
-for i in range(40):
-    lat -= 0.0001; sh("emu", "geo", "fix", "-106.0", f"{lat:.6f}", str(3000 - i * 2)); time.sleep(1)
-    if i % 10 == 5: sh("emu", "sensor", "set", "acceleration", f"{i%3}:9.5:1"); sh("emu", "sensor", "set", "gyroscope", "0:0.4:0")
-shot("live"); tap("Stop", True, scroll=True); tap("End day"); time.sleep(4); shot("after")
-sh("root"); time.sleep(4)
-open("shots/recording.txt", "w").write(shell("cd /data/data/dev.skitracker/files/sessions; ls -la; for d in *; do [ -f $d/demo ] || { ls -la $d; head -5 $d/motion.csv; tail -5 $d/motion.csv; wc -l $d/*.csv; }; done; dumpsys meminfo dev.skitracker | head -30"))
+shell("input keyevent BACK"); time.sleep(2)
+tap("Table", True); time.sleep(1)
+p = find("Trail", True) or (540, 1500)
+shell(f"input swipe 1000 {p[1]} 100 {p[1]} 300"); time.sleep(1); shot("table")
+open("shots/recording.txt","w").write("")
