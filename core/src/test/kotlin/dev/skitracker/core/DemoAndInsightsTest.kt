@@ -84,7 +84,6 @@ class DemoAndInsightsTest {
         assertTrue(Insights.highlights(s, runs, ZoneId.of("America/Denver")).any { it.startsWith("Fastest") })
         val (alt, spd) = Insights.runProfile(s, s.runs.first())
         assertTrue(alt.first().y > alt.last().y && spd.size == alt.size)
-        assertTrue(Insights.speedSeries(s, 500).size in 400..1000)
     }
 
     @Test

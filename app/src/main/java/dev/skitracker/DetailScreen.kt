@@ -96,6 +96,8 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
     val grades = remember(items) { items.map { it.grade }.distinct().sortedBy { it.ordinal } }
     val shown = remember(items, st.filter, st.sort, st.reversed) { RunQuery.apply(items, st.filter, st.sort, st.reversed, bests) }
 
+    val graphs = rememberChartZoom(id)
+
     openRun?.let { no ->
         val r = runs.firstOrNull { it.no == no }
         if (r != null) {
@@ -129,12 +131,12 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
                 ),
             )
         }
-        item { AltitudeProfile(s, units) }
+        item { AltitudeProfile(s, units, graphs) }
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
         item { DayReplay(id, s, rec.trails, units) }
-        item { SpeedOverDay(s, units) }
+        item { SpeedOverDay(s, units, graphs) }
         item { RunComparison(s, runs, units) }
         item { SpeedSpread(s, units) }
         item { VerticalByHour(s, units) }

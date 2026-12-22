@@ -30,7 +30,7 @@ object Insights {
      * Thins [pts] to about [maxPoints] for drawing, keeping the first and last point and the
      * lowest and highest [value] in every bucket, so peaks and valleys survive.
      */
-    fun <T> thin(pts: List<T>, maxPoints: Int, value: (T) -> Double): List<T> {
+    inline fun <T> thin(pts: List<T>, maxPoints: Int, value: (T) -> Double): List<T> {
         if (pts.size <= maxPoints || maxPoints < 4) return pts
         val bucket = (pts.size + maxPoints / 2 - 1) / (maxPoints / 2)
         val out = ArrayList<T>(maxPoints + 2)
@@ -50,15 +50,32 @@ object Insights {
         return out
     }
 
-    /** The track points inside [leg], from the full-resolution track, thinned for drawing. */
-    fun legTrack(s: SessionSummary, leg: Leg, maxPoints: Int = 120, value: (TrackPoint) -> Double = { it.altM }): List<TrackPoint> {
-        val tr = s.track
-        var a = tr.binarySearchBy(leg.startMs) { it.tMs }.let { if (it < 0) -it - 1 else it }
-        var b = tr.binarySearchBy(leg.endMs) { it.tMs }.let { if (it < 0) -it - 2 else it }
-        a = a.coerceIn(0, tr.size); b = b.coerceIn(-1, tr.size - 1)
-        if (b < a) return emptyList()
-        return thin(tr.subList(a, b + 1), maxPoints, value)
+    /**
+     * The part of [pts] (in order of [x]) between [from] and [to] plus one neighbour each side, so
+     * a line drawn through it reaches both edges, thinned to about [maxPoints].
+     */
+    inline fun <T> window(pts: List<T>, from: Double, to: Double, maxPoints: Int, x: (T) -> Double, value: (T) -> Double): List<T> {
+        if (pts.isEmpty() || to < from) return emptyList()
+        var lo = 0; var hi = pts.size
+        while (lo < hi) { val m = (lo + hi) ushr 1; if (x(pts[m]) < from) lo = m + 1 else hi = m }
+        val a = (lo - 1).coerceAtLeast(0)
+        hi = pts.size
+        while (lo < hi) { val m = (lo + hi) ushr 1; if (x(pts[m]) <= to) lo = m + 1 else hi = m }
+        val b = lo.coerceAtMost(pts.size - 1)
+        return thin(pts.subList(a, b + 1), maxPoints, value)
     }
+
+    /** Every track point inside [leg]. */
+    fun legPoints(s: SessionSummary, leg: Leg): List<TrackPoint> {
+        val tr = s.track
+        val a = tr.binarySearchBy(leg.startMs) { it.tMs }.let { if (it < 0) -it - 1 else it }
+        val b = tr.binarySearchBy(leg.endMs) { it.tMs }.let { if (it < 0) -it - 2 else it }
+        return if (b < a) emptyList() else tr.subList(a, b + 1)
+    }
+
+    /** The track points inside [leg], from the full-resolution track, thinned for drawing. */
+    fun legTrack(s: SessionSummary, leg: Leg, maxPoints: Int = 120, value: (TrackPoint) -> Double = { it.altM }): List<TrackPoint> =
+        thin(legPoints(s, leg), maxPoints, value)
 
     fun runs(s: SessionSummary): List<RunInsight> {
         var n = 0
@@ -125,10 +142,6 @@ object Insights {
         if (m.isEmpty()) return emptyList()
         return (m.firstKey()..m.lastKey()).map { ChartPoint(it.toDouble(), m[it] ?: 0.0) }
     }
-
-    /** Speed over time, thinned to about [maxPoints]: x = time (ms), y = m/s. */
-    fun speedSeries(s: SessionSummary, maxPoints: Int = 600): List<ChartPoint> =
-        thin(s.track, maxPoints) { it.speedMps }.map { ChartPoint(it.tMs.toDouble(), it.speedMps) }
 
     /** Altitude and speed against distance down one run: x = metres from the top. */
     fun runProfile(s: SessionSummary, leg: Leg): Pair<List<ChartPoint>, List<ChartPoint>> {

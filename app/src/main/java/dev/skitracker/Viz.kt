@@ -6,7 +6,6 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,20 +25,19 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.skitracker.core.ChartPoint
 import dev.skitracker.core.Insights
-import dev.skitracker.core.Leg
-import dev.skitracker.core.LegType
 import dev.skitracker.core.RunInsight
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.TurnStats
@@ -109,66 +107,68 @@ fun BarChart(
     }
 }
 
-/** Line chart; [segments] optionally recolours x-ranges (e.g. runs vs lifts). */
+/** Three faint lines with their values, for a graph whose plot starts at [left]. */
+internal fun DrawScope.gridLines(left: Float, lo: Double, hi: Double, y: (Double) -> Float, text: (Double) -> String) {
+    for (f in listOf(0.0, 0.5, 1.0)) {
+        val v = lo + (hi - lo) * f
+        drawLine(Palette.other.copy(alpha = 0.3f), Offset(left, y(v)), Offset(size.width, y(v)))
+        label(text(v), 0f, (y(v) + 3.5.dp.toPx()).coerceIn(9.dp.toPx(), size.height - 1.dp.toPx()), center = false, sizeSp = 10f)
+    }
+}
+
+/**
+ * Line chart down a run, x = metres from the top out of [length]. Zooms with [zoom]; the height
+ * always fits what's on screen, but never less than [minSpan] so a flat bit doesn't look wild.
+ */
 @Composable
-fun LineChart(
+internal fun LineChart(
     points: List<ChartPoint>,
     color: Color,
+    zoom: ChartZoom,
+    length: Double,
+    tag: String,
     height: Int = 130,
     yMin: Double? = null,
-    segments: List<Triple<Double, Double, Color>> = emptyList(),
+    minSpan: Double,
     yLabel: (Double) -> String,
 ) {
-    if (points.size < 2) return
-    val x0 = points.first().x
-    val x1 = points.last().x
-    val lo = yMin ?: points.minOf { it.y }
-    val hi = max(points.maxOf { it.y }, lo + 1e-6)
-    Canvas(Modifier.fillMaxWidth().height(height.dp)) {
+    if (points.size < 2 || length <= 0) return
+    val w = zoom.window
+    val seen = remember(points, w, length) {
+        val (a, b) = w.range(0.0, length)
+        Insights.window(points, a, b, 800, { it.x }, { it.y })
+    }
+    val (from, to) = w.range(0.0, length)
+    val lo = yMin ?: seen.minOf { it.y }
+    val hi = max(seen.maxOf { it.y }, lo + minSpan)
+    Canvas(Modifier.fillMaxWidth().height(height.dp).testTag(tag).chartGestures(zoom, 36.dp, MIN_RUN_M / length)) {
         val left = 36.dp.toPx()
-        val w = size.width - left
-        fun x(v: Double) = left + ((v - x0) / (x1 - x0).coerceAtLeast(1e-9) * w).toFloat()
-        fun y(v: Double) = (size.height * (1 - (v - lo) / (hi - lo))).toFloat()
-        for (f in listOf(0.0, 0.5, 1.0)) {
-            val v = lo + (hi - lo) * f
-            val yy = y(v).coerceIn(10f, size.height - 2f)
-            drawLine(Palette.other.copy(alpha = 0.3f), Offset(left, y(v)), Offset(size.width, y(v)))
-            label(yLabel(v), 0f, yy, center = false, sizeSp = 10f)
-        }
-        val stroke = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round)
-        fun path(pts: List<ChartPoint>) = Path().apply {
-            moveTo(x(pts[0].x), y(pts[0].y))
-            for (p in pts.drop(1)) lineTo(x(p.x), y(p.y))
-        }
-        if (segments.isEmpty()) {
-            drawPath(path(points), color, style = stroke)
-        } else {
-            drawPath(path(points), Palette.other, style = Stroke(width = 1.dp.toPx()))
-            for ((a, b, c) in segments) {
-                // Include the neighbouring point on each side so a thinned series still reaches the edges.
-                val first = points.indexOfFirst { it.x >= a }
-                val last = points.indexOfLast { it.x <= b }
-                if (first < 0 || last < first) continue
-                val seg = points.subList(maxOf(0, first - 1), minOf(points.size, last + 2))
-                if (seg.size >= 2) drawPath(path(seg), c, style = stroke)
-            }
+        val pad = 2.dp.toPx()
+        fun x(v: Double) = left + ((v - from) / (to - from).coerceAtLeast(1e-9) * (size.width - left)).toFloat()
+        fun y(v: Double) = pad + ((size.height - 2 * pad) * (1 - (v - lo) / (hi - lo))).toFloat()
+        gridLines(left, lo, hi, ::y, yLabel)
+        clipRect(left = left) {
+            drawPath(Path().apply {
+                moveTo(x(seen[0].x), y(seen[0].y))
+                for (i in 1 until seen.size) lineTo(x(seen[i].x), y(seen[i].y))
+            }, color, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
         }
     }
 }
 
+/** Closest zoom on a run's graph, metres across. */
+private const val MIN_RUN_M = 50.0
+
 // ---- day charts --------------------------------------------------------------------------
 
 @Composable
-fun SpeedOverDay(s: SessionSummary, units: Units) {
-    val pts = remember(s) { Insights.speedSeries(s) }
+internal fun SpeedOverDay(s: SessionSummary, units: Units, zoom: ChartZoom) {
+    if (s.track.size < 2) return
     val spans = remember(s) { dev.skitracker.core.Timeline.of(s) }
-    val segs = remember(spans) { spans.map { Triple(it.startMs.toDouble(), it.endMs.toDouble(), activityColor(it.activity)) } }
-    ChartCard("Speed", "top ${units.speed(s.topSpeedMps)}") {
-        LineChart(pts, Palette.run, yMin = 0.0, segments = segs, yLabel = { units.speedShort(it) })
-        Row {
-            Text(SessionStore.clock(s.startMs), color = Palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
-            Text(SessionStore.clock(s.endMs), color = Palette.muted, fontSize = 12.sp)
-        }
+    val v = rememberDayView(s, spans, zoom, DayValue.SPEED)
+    ChartCard("Speed", "top ${units.speed(if (zoom.window.isFull) s.topSpeedMps else v.hi)}") {
+        DayLine(s, v, zoom, "speed", 130.dp, yMin = 0.0, minSpan = 2.0, value = DayValue.SPEED, yLabel = { units.speedShort(it) })
+        DayAxis(v, zoom)
         ActivityKey(spans.map { it.activity }.toSet())
     }
 }

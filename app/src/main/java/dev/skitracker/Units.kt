@@ -27,6 +27,9 @@ class Units(val imperial: Boolean) {
         return if (v >= 1000) String.format(Locale.US, "%.1fk", v / 1000) else String.format(Locale.US, "%d", v.roundToInt())
     }
 
+    /** Full number for a zoomed graph's labels, no unit. */
+    fun altNumber(m: Double): String = String.format(Locale.US, "%,d", (if (imperial) m * 3.28084 else m).roundToInt())
+
     val speedUnit: String get() = if (imperial) "mph" else "km/h"
     val altUnit: String get() = if (imperial) "ft" else "m"
 

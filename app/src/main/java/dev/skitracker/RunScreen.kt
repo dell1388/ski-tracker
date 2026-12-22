@@ -12,7 +12,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.skitracker.core.ChartPoint
 import dev.skitracker.core.Insights
 import dev.skitracker.core.LegTrails
 import dev.skitracker.core.RunInsight
@@ -26,7 +25,8 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
     val leg = run.leg
     val profile = remember(s, leg) { Insights.runProfile(s, leg) }
     val turns = remember(s, leg) { TurnStats.of(s, leg) }
-    val distFmt: (Double) -> String = { if (units.imperial) "%.1f mi".format(it / 1609.344) else "%.1f km".format(it / 1000) }
+    val length = profile.first.lastOrNull()?.x ?: 0.0
+    val zoom = rememberChartZoom("$id/${leg.startMs}")
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
         item {
@@ -55,18 +55,18 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
         }
         item {
             ChartCard("Profile", "${units.alt(leg.startAltM)} → ${units.alt(leg.endAltM)}") {
-                LineChart(profile.first, Palette.run, yLabel = { units.altShort(it) })
-                DistanceAxis(profile.first, distFmt)
+                LineChart(profile.first, Palette.run, zoom, length, "profile", minSpan = 10.0, yLabel = { units.altNumber(it) })
+                DistanceAxis(length, zoom, units)
             }
         }
         item {
             ChartCard("Speed down the run", units.speedUnit) {
-                LineChart(profile.second, Palette.warn, yMin = 0.0, yLabel = { units.speedShort(it) })
-                DistanceAxis(profile.second, distFmt)
+                LineChart(profile.second, Palette.warn, zoom, length, "run speed", yMin = 0.0, minSpan = 2.0, yLabel = { units.speedShort(it) })
+                DistanceAxis(length, zoom, units)
             }
         }
         if (s.hasMotion) {
-            item { ForceChart(s, leg, distFmt) }
+            item { ForceChart(s, leg, zoom, length, units) }
             item { TurnStrip(leg, turns) }
         }
         item { TrackMap(s, id, highlight = leg) }
@@ -74,11 +74,11 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
     }
 }
 
+/** Distance from the top at both ends of what's on screen. */
 @Composable
-internal fun DistanceAxis(pts: List<ChartPoint>, fmt: (Double) -> String) {
-    if (pts.isEmpty()) return
-    Row {
-        Text("top", color = Palette.muted, fontSize = 12.sp, modifier = androidx.compose.ui.Modifier.weight(1f))
-        Text(fmt(pts.last().x), color = Palette.muted, fontSize = 12.sp)
-    }
+internal fun DistanceAxis(length: Double, zoom: ChartZoom, units: Units) {
+    val (a, b) = zoom.window.range(0.0, length)
+    // Tenths of a mile say nothing up close.
+    fun f(m: Double) = if (zoom.window.isFull || b - a > 2000) units.dist(m) else units.alt(m)
+    ZoomAxis(zoom, if (a < 1) "top" else f(a), f(b))
 }
