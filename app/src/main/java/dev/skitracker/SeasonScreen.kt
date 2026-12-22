@@ -133,6 +133,20 @@ internal fun SeasonScreen(
                             highlight = old.indexOf(s))
                     }
                 }
+                item {
+                    val areas = remember(s) { s.days.mapNotNull { it.area }.distinct().sorted() }
+                    var area by remember(s) { mutableStateOf<String?>(areas.firstOrNull()) }
+                    var skiingOnly by remember { mutableStateOf(true) }
+                    val days = remember(s, area) { s.days.filter { area == null || it.area == area }.map { it.summary } }
+                    androidx.compose.foundation.layout.Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        HeatMap(days, skiingOnly, title = "Heat map" + (area?.let { " · $it" } ?: ""))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            item { FilterChip(selected = skiingOnly, onClick = { skiingOnly = true }, label = { Text("Skiing") }) }
+                            item { FilterChip(selected = !skiingOnly, onClick = { skiingOnly = false }, label = { Text("Everything") }) }
+                            if (areas.size > 1) items(areas) { a -> FilterChip(selected = area == a, onClick = { area = a }, label = { Text(a) }) }
+                        }
+                    }
+                }
                 item { Header("By mountain") }
                 val byArea = s.days.groupBy { it.area ?: "Unknown area" }.toList().sortedByDescending { it.second.size }
                 items(byArea, key = { "area/" + it.first }) { (area, days) ->

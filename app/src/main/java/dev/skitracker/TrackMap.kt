@@ -4,6 +4,13 @@ import android.content.Context
 import android.graphics.BitmapFactory
 import android.util.LruCache
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.Text
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculatePan
@@ -200,28 +207,7 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
             val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
             fun o(lat: Double, lon: Double) = Offset((w / 2 + Mercator.x(lon, eff) - cx).toFloat(), (h / 2 + Mercator.y(lat, eff) - cy).toFloat())
 
-            if (tilesOn) {
-                for (layer in Tiles.Layer.entries) {
-                    val z = floor(eff).toInt().coerceIn(1, layer.maxZoom)
-                    val scale = 2.0.pow(eff - z)
-                    val czx = Mercator.x(c.second, z.toDouble()); val czy = Mercator.y(c.first, z.toDouble())
-                    val x0 = floor((czx - w / 2 / scale) / 256).toInt(); val x1 = floor((czx + w / 2 / scale) / 256).toInt()
-                    val y0 = floor((czy - h / 2 / scale) / 256).toInt(); val y1 = floor((czy + h / 2 / scale) / 256).toInt()
-                    if ((x1 - x0 + 1) * (y1 - y0 + 1) > 40) continue
-                    val tilePx = (256 * scale).toFloat()
-                    for (tx in x0..x1) for (ty in y0..y1) {
-                        val img = Tiles.get(ctx, layer, z, tx, ty) ?: continue
-                        val left = (w / 2 + (tx * 256 - czx) * scale).toFloat()
-                        val top = (h / 2 + (ty * 256 - czy) * scale).toFloat()
-                        drawImage(
-                            img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
-                            dstOffset = IntOffset(left.toInt(), top.toInt()),
-                            dstSize = IntSize((left + tilePx).toInt() - left.toInt(), (top + tilePx).toInt() - top.toInt()),
-                            alpha = if (layer == Tiles.Layer.TOPO) 0.55f else 0.9f,
-                        )
-                    }
-                }
-            }
+            if (tilesOn) drawTiles(ctx, c, eff)
 
             fun draw(from: Long, to: Long, color: Color, width: Float, dashed: Boolean = false) {
                 val first = pts.indexOfFirst { it.tMs >= from }
@@ -265,6 +251,140 @@ fun TrackMap(s: SessionSummary, highlight: Leg? = null, marker: TrackPoint? = nu
             }
         }
     }
+}
+
+
+/** Map tiles for a view centred on [c] (lat, lon) at zoom [eff]. */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Context, c: Pair<Double, Double>, eff: Double) {
+    val w = size.width.toDouble(); val h = size.height.toDouble()
+    for (layer in Tiles.Layer.entries) {
+        val z = floor(eff).toInt().coerceIn(1, layer.maxZoom)
+        val scale = 2.0.pow(eff - z)
+        val czx = Mercator.x(c.second, z.toDouble()); val czy = Mercator.y(c.first, z.toDouble())
+        val x0 = floor((czx - w / 2 / scale) / 256).toInt(); val x1 = floor((czx + w / 2 / scale) / 256).toInt()
+        val y0 = floor((czy - h / 2 / scale) / 256).toInt(); val y1 = floor((czy + h / 2 / scale) / 256).toInt()
+        if ((x1 - x0 + 1) * (y1 - y0 + 1) > 40) continue
+        val tilePx = (256 * scale).toFloat()
+        for (tx in x0..x1) for (ty in y0..y1) {
+            val img = Tiles.get(ctx, layer, z, tx, ty) ?: continue
+            val left = (w / 2 + (tx * 256 - czx) * scale).toFloat()
+            val top = (h / 2 + (ty * 256 - czy) * scale).toFloat()
+            drawImage(
+                img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
+                dstOffset = IntOffset(left.toInt(), top.toInt()),
+                dstSize = IntSize((left + tilePx).toInt() - left.toInt(), (top + tilePx).toInt() - top.toInt()),
+                alpha = if (layer == Tiles.Layer.TOPO) 0.55f else 0.9f,
+            )
+        }
+    }
+}
+
+/** Two-finger pinch/pan for a map; one finger is left for scrolling the page. */
+internal fun Modifier.mapGestures(key: Any?, onTransform: (zoom: Float, pan: Offset) -> Unit, onReset: () -> Unit): Modifier =
+    pointerInput(key) {
+        awaitEachGesture {
+            awaitFirstDown(requireUnconsumed = false)
+            do {
+                val ev = awaitPointerEvent()
+                if (ev.changes.count { it.pressed } >= 2) {
+                    onTransform(ev.calculateZoom(), ev.calculatePan())
+                    ev.changes.forEach { if (it.positionChanged()) it.consume() }
+                }
+            } while (ev.changes.any { it.pressed })
+        }
+    }.pointerInput(key) { detectTapGestures(onDoubleTap = { onReset() }) }
+
+/** Zoom that fits points spanning [lats] × [lons] in a w × h view with [pad]. */
+internal fun fitZoom(minLat: Double, maxLat: Double, minLon: Double, maxLon: Double, w: Double, h: Double, pad: Double): Double {
+    val spanX = Mercator.x(maxLon, 0.0) - Mercator.x(minLon, 0.0)
+    val spanY = Mercator.y(minLat, 0.0) - Mercator.y(maxLat, 0.0)
+    return min(log2((w - 2 * pad) / spanX.coerceAtLeast(1e-9)), log2((h - 2 * pad) / spanY.coerceAtLeast(1e-9))).coerceAtMost(18.0)
+}
+
+/**
+ * Everywhere you've skied: track points from [days] binned into small cells, coloured from
+ * blue (once) to red (most often), over the topo map. Pinch with two fingers, double-tap to fit.
+ */
+@Composable
+fun HeatMap(days: List<SessionSummary>, skiingOnly: Boolean, title: String = "Heat map") {
+    val ctx = LocalContext.current
+    val tilesOn = remember { Settings.mapTiles(ctx) }
+    val tileVersion by Tiles.version.collectAsState()
+    val pts = remember(days, skiingOnly) {
+        val all = days.flatMap { s ->
+            val src = if (skiingOnly) s.track.filter { p -> s.runs.any { p.tMs in it.startMs..it.endMs } } else s.track
+            val step = maxOf(1, src.size / 6000)
+            src.filterIndexed { i, _ -> i % step == 0 }
+        }
+        DoubleArray(all.size) { all[it].lat } to DoubleArray(all.size) { all[it].lon }
+    }
+    val (lats, lons) = pts
+    if (lats.size < 2) return
+    val box = remember(pts) { doubleArrayOf(lats.min(), lats.max(), lons.min(), lons.max()) }
+    var zoomDelta by remember(days, skiingOnly) { mutableStateOf(0.0) }
+    var center by remember(days, skiingOnly) { mutableStateOf<Pair<Double, Double>?>(null) }
+    val fitC = (box[0] + box[1]) / 2 to (box[2] + box[3]) / 2
+    val fitAt = remember { DoubleArray(1) }
+
+    ChartCard(title, "${days.size} day${if (days.size == 1) "" else "s"}") {
+        Canvas(
+            Modifier.fillMaxWidth().aspectRatio(1.1f).clipToBounds().mapGestures(
+                days to skiingOnly,
+                onTransform = { zc, pan ->
+                    val eff = fitAt[0] + zoomDelta
+                    val c = center ?: fitC
+                    val cx = Mercator.x(c.second, eff) - pan.x
+                    val cy = Mercator.y(c.first, eff) - pan.y
+                    center = Mercator.lat(cy, eff) to Mercator.lon(cx, eff)
+                    if (zc > 0f) zoomDelta = (zoomDelta + log2(zc.toDouble())).coerceIn(-3.0, 6.0)
+                },
+                onReset = { zoomDelta = 0.0; center = null },
+            ),
+        ) {
+            tileVersion
+            val w = size.width.toDouble(); val h = size.height.toDouble()
+            val fit = fitZoom(box[0], box[1], box[2], box[3], w, h, 18.dp.toPx().toDouble())
+            fitAt[0] = fit
+            val eff = fit + zoomDelta
+            val c = center ?: fitC
+            if (tilesOn) drawTiles(ctx, c, eff)
+            val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
+            val cell = 5.dp.toPx()
+            val cols = (w / cell).toInt() + 1; val rows = (h / cell).toInt() + 1
+            val grid = IntArray(cols * rows)
+            for (i in lats.indices) {
+                val x = w / 2 + Mercator.x(lons[i], eff) - cx
+                val y = h / 2 + Mercator.y(lats[i], eff) - cy
+                if (x < 0 || y < 0 || x >= w || y >= h) continue
+                grid[(y / cell).toInt() * cols + (x / cell).toInt()]++
+            }
+            val max = grid.maxOrNull()?.coerceAtLeast(1) ?: 1
+            val lnMax = ln(1.0 + max)
+            for (r in 0 until rows) for (k in 0 until cols) {
+                val n = grid[r * cols + k]
+                if (n == 0) continue
+                val f = (ln(1.0 + n) / lnMax).toFloat()
+                drawRect(heat(f), Offset(k * cell, r * cell), androidx.compose.ui.geometry.Size(cell, cell))
+            }
+            val a = android.graphics.Paint().apply { isAntiAlias = true; color = Palette.muted.toArgb(); textAlign = android.graphics.Paint.Align.RIGHT; textSize = 8.dp.toPx() }
+            if (tilesOn) drawContext.canvas.nativeCanvas.drawText(Tiles.ATTRIBUTION, size.width - 4.dp.toPx(), size.height - 4.dp.toPx(), a)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("once ", color = Palette.muted, fontSize = 11.sp)
+            for (i in 0..9) Box(Modifier.weight(1f).height(8.dp).background(heat(i / 9f)))
+            Text(" most", color = Palette.muted, fontSize = 11.sp)
+        }
+    }
+}
+
+/** 0 → light blue, 0.5 → yellow, 1 → red. */
+private fun heat(f: Float): Color {
+    val stops = listOf(Color(0xFF4FC3F7), Color(0xFFFFEB3B), Color(0xFFF44336))
+    val x = f.coerceIn(0f, 1f) * 2
+    val i = x.toInt().coerceAtMost(1)
+    val t = x - i
+    val a = stops[i]; val b = stops[i + 1]
+    return Color(a.red + (b.red - a.red) * t, a.green + (b.green - a.green) * t, a.blue + (b.blue - a.blue) * t, 0.55f + 0.4f * f)
 }
 
 /** Marker position at [tMs]: the nearest track point. */
