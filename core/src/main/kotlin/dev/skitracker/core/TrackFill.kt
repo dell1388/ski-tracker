@@ -162,8 +162,11 @@ object TrackFill {
             return Try(dx, dy, agree, ox, oy, if (cnt > 0) sum / cnt else 0.0)
         }
 
-        val tries = (2..12).flatMap { g -> (-1..4).map { l -> attempt(g / 10.0, l * 100L) } }
-        val best = tries.maxBy { it.score }
+        // Swing size, then delay, then swing size again with that delay.
+        fun bestGain(lag: Long) = (2..12).maxBy { attempt(it / 10.0, lag).score } / 10.0
+        val gain0 = bestGain(100)
+        val lag = (-1..4).maxBy { attempt(gain0, it * 100L).score } * 100L
+        val best = attempt(bestGain(lag), lag)
         // The same line with no swing at all: sensor data that does no better than this is noise.
         val none = attempt(0.0, 0)
         if (1 - best.score > cfg.maxMisfit * (1 - none.score)) return null

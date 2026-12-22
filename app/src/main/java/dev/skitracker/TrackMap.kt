@@ -159,6 +159,9 @@ internal object Tiles {
 /** A line ready to draw: Web Mercator at zoom 0, so any zoom is one multiplication. */
 private class MapLine(val x: DoubleArray, val y: DoubleArray)
 
+/** The last few days' lines, so scrolling a map off and back on doesn't work them out again. */
+private val lineCache = LruCache<Int, Pair<SessionSummary, Map<Leg, MapLine>>>(3)
+
 /**
  * Each run's line at 5 points a second: every GPS fix, with the curve between fixes filled in
  * from the motion sensors ([dev.skitracker.core.TrackFill]). Drawing only; stats use the fixes.
@@ -193,7 +196,9 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
     if (pts.size < 2) return
     // Lifts and everything else stay thinned; only downhill gets the dense line.
     val runLines by produceState<Map<Leg, MapLine>>(emptyMap(), s, id) {
-        value = withContext(Dispatchers.Default) { downhillLines(ctx, id, s) }
+        val key = System.identityHashCode(s)
+        value = lineCache.get(key)?.takeIf { it.first === s }?.second
+            ?: withContext(Dispatchers.Default) { downhillLines(ctx, id, s) }.also { lineCache.put(key, s to it) }
     }
     val runs = remember(s) { s.legs.filter { it.type == LegType.RUN } }
     val fitPts = remember(pts, highlight) {
