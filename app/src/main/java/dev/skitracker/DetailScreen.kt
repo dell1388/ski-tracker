@@ -118,7 +118,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
             )
         }
         item { AltitudeProfile(s, units) }
-        item { TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, s.otherS, s.skiingFraction) }
+        item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
         item { DayReplay(s, rec.trails, units) }
         item { SpeedOverDay(s, units) }

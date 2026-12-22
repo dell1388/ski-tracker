@@ -56,22 +56,21 @@ import java.util.Locale
 
 // ---- replay -------------------------------------------------------------------------------
 
-/** What the skier was doing at [t]: "Run 3 · Schoolmarm", "Peru Express", "Lift line", "Break". */
-private fun doing(s: SessionSummary, trails: List<LegTrails?>?, t: Long): String {
+/** What the skier was doing at [t]: "Run 3 · Schoolmarm", "Peru Express", "Lift line", "Walking"… */
+private fun doing(s: SessionSummary, spans: List<dev.skitracker.core.Span>, trails: List<LegTrails?>?, t: Long): String {
     var run = 0
     for ((i, leg) in s.legs.withIndex()) {
         if (leg.type == LegType.RUN) run++
-        if (leg.type == LegType.LIFT && t in (leg.startMs - (leg.waitS * 1000).toLong()) until leg.startMs) return "Lift line"
         if (t in leg.startMs..leg.endMs) {
             val name = trails?.getOrNull(i)?.label
             return when (leg.type) {
                 LegType.RUN -> "Run $run" + (name?.let { " · $it" } ?: "")
                 LegType.LIFT -> name ?: "Lift"
-                LegType.CLIMB -> "Climbing"
+                LegType.CLIMB -> "Hiking up"
             }
         }
     }
-    return "Break"
+    return dev.skitracker.core.Timeline.at(spans, t)?.label ?: "Standing"
 }
 
 /** The day's map with a slider (and play) that moves a dot through the day. */
@@ -86,6 +85,7 @@ internal fun DayReplay(s: SessionSummary, trails: List<LegTrails?>?, units: Unit
     var speed by remember { mutableStateOf(60) }
     val t = t0 + (frac * span).toLong()
     val p = if (active) pointAt(s, t) else null
+    val spans = remember(s) { dev.skitracker.core.Timeline.of(s) }
 
     LaunchedEffect(playing, speed) {
         while (playing) {
@@ -100,7 +100,7 @@ internal fun DayReplay(s: SessionSummary, trails: List<LegTrails?>?, units: Unit
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (p != null) {
-                    Text("${SessionStore.clock(t)} · ${doing(s, trails, t)}", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("${SessionStore.clock(t)} · ${doing(s, spans, trails, t)}", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text("${units.speed(p.speedMps)} · ${units.alt(p.altM)}", color = Palette.muted, fontSize = 14.sp)
                 } else {
                     Text("Replay the day: drag or press play", color = Palette.muted, fontSize = 14.sp)

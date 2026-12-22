@@ -160,15 +160,15 @@ fun LineChart(
 @Composable
 fun SpeedOverDay(s: SessionSummary, units: Units) {
     val pts = remember(s) { Insights.speedSeries(s) }
-    val segs = remember(s) {
-        s.legs.map { Triple(it.startMs.toDouble(), it.endMs.toDouble(), if (it.type == LegType.RUN) Palette.run else Palette.lift) }
-    }
+    val spans = remember(s) { dev.skitracker.core.Timeline.of(s) }
+    val segs = remember(spans) { spans.map { Triple(it.startMs.toDouble(), it.endMs.toDouble(), activityColor(it.activity)) } }
     ChartCard("Speed", "top ${units.speed(s.topSpeedMps)}") {
         LineChart(pts, Palette.run, yMin = 0.0, segments = segs, yLabel = { units.speedShort(it) })
         Row {
             Text(SessionStore.clock(s.startMs), color = Palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
             Text(SessionStore.clock(s.endMs), color = Palette.muted, fontSize = 12.sp)
         }
+        ActivityKey(spans.map { it.activity }.toSet())
     }
 }
 

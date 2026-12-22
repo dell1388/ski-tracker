@@ -21,6 +21,10 @@ object Palette {
     val lift = Color(0xFFFFB74D)
     val wait = Color(0xFFBA68C8)
     val other = Color(0xFF546E7A)
+    val walk = Color(0xFF81C784)
+    val stand = Color(0xFF90A4AE)
+    val rest = Color(0xFF4DB6AC)
+    val climb = Color(0xFFFF8A65)
 
     fun state(s: DetectedState): Color = when (s) {
         DetectedState.SKIING -> run

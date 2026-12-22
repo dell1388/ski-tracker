@@ -95,8 +95,11 @@ internal fun SeasonScreen(
                     )
                 }
                 item {
-                    val other = (s.activeS - s.runTimeS - s.liftTimeS - s.liftWaitS).coerceAtLeast(0.0)
-                    TimeSplit(s.runTimeS, s.liftTimeS, s.liftWaitS, other, s.skiingFraction)
+                    val totals = remember(s) {
+                        val per = s.days.map { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(it.summary)) }
+                        dev.skitracker.core.Activity.entries.associateWith { a -> per.sumOf { it[a] ?: 0.0 } }
+                    }
+                    TimeSplit(totals)
                 }
 
                 if (s.days.size > 1) item {

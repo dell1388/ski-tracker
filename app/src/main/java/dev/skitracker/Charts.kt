@@ -27,17 +27,57 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.skitracker.core.Activity
 import dev.skitracker.core.Insights
+import dev.skitracker.core.Span
+import dev.skitracker.core.Timeline
 import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.TrackPoint
 import kotlin.math.roundToInt
 
-/** Altitude over the day: runs in blue, lifts in amber, everything else grey. */
+internal fun activityColor(a: Activity): Color = when (a) {
+    Activity.SKIING -> Palette.run
+    Activity.LIFT -> Palette.lift
+    Activity.LIFT_LINE -> Palette.wait
+    Activity.CLIMB -> Palette.climb
+    Activity.WALKING -> Palette.walk
+    Activity.STANDING -> Palette.stand
+    Activity.BREAK -> Palette.rest
+}
+
+/** Track points inside [sp], thinned (peaks kept), with one neighbour each side so lines meet. */
+internal fun spanTrack(s: SessionSummary, sp: Span, maxPoints: Int = 200): List<TrackPoint> {
+    val tr = s.track
+    var a = tr.binarySearchBy(sp.startMs) { it.tMs }.let { if (it < 0) -it - 1 else it }
+    var b = tr.binarySearchBy(sp.endMs) { it.tMs }.let { if (it < 0) -it - 2 else it }
+    a = (a - 1).coerceAtLeast(0); b = (b + 1).coerceAtMost(tr.size - 1)
+    if (b <= a) return emptyList()
+    return Insights.thin(tr.subList(a, b + 1), maxPoints) { it.altM }
+}
+
+/** Colour key for the activities that appear. */
+@Composable
+internal fun ActivityKey(present: Collection<Activity>) {
+    val list = Activity.entries.filter { it in present }
+    list.chunked(4).forEach { row ->
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            row.forEach { a ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(8.dp).clip(RoundedCornerShape(4.dp)).background(activityColor(a)))
+                    Text(" ${a.label}", fontSize = 11.sp, color = Palette.muted)
+                }
+            }
+        }
+    }
+}
+
+/** Altitude over the day, coloured by what you were doing. */
 @Composable
 fun AltitudeProfile(s: SessionSummary, units: Units, modifier: Modifier = Modifier) {
     val pts = remember(s) { Insights.thin(s.track, 500) { it.altM } }
-    val legPts = remember(s) { s.legs.map { it to Insights.legTrack(s, it) } }
+    val spans = remember(s) { Timeline.of(s) }
+    val spanPts = remember(spans) { spans.map { it to spanTrack(s, it) } }
     if (pts.size < 2) return
     val t0 = pts.first().tMs
     val t1 = pts.last().tMs
@@ -65,40 +105,39 @@ fun AltitudeProfile(s: SessionSummary, units: Units, modifier: Modifier = Modifi
                     drawPath(p, color, style = width)
                 }
                 line(pts, Palette.other, Stroke(width = 1.5.dp.toPx()))
-                for ((leg, seg) in legPts) {
-                    line(seg, if (leg.type == LegType.RUN) Palette.run else Palette.lift, stroke)
-                }
+                for ((sp, seg) in spanPts) line(seg, activityColor(sp.activity), stroke)
                 drawLine(Palette.other.copy(alpha = 0.4f), Offset(0f, size.height), Offset(size.width, size.height))
             }
             Row(Modifier.padding(top = 6.dp)) {
                 Text(SessionStore.clock(t0), color = Palette.muted, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text(SessionStore.clock(t1), color = Palette.muted, fontSize = 12.sp)
             }
+            ActivityKey(spans.map { it.activity }.toSet())
         }
     }
 }
 
-/** Where the day went, as one stacked bar with a legend. */
+/** Where the day went, by activity, as one stacked bar with a legend. */
 @Composable
-fun TimeSplit(runS: Double, liftS: Double, waitS: Double, otherS: Double, skiingFraction: Double) {
-    val total = runS + liftS + waitS + otherS
+fun TimeSplit(totals: Map<Activity, Double>) {
+    val total = totals.values.sum()
+    val skiing = totals[Activity.SKIING] ?: 0.0
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Skiing ${(skiingFraction * 100).roundToInt()}% of the day", fontWeight = FontWeight.SemiBold)
+            Text("Skiing ${if (total > 0) (skiing / total * 100).roundToInt() else 0}% of the day", fontWeight = FontWeight.SemiBold)
             if (total > 0) {
                 Row(Modifier.fillMaxWidth().height(14.dp).clip(RoundedCornerShape(7.dp))) {
-                    listOf(runS to Palette.run, liftS to Palette.lift, waitS to Palette.wait, otherS to Palette.other).forEach { (v, c) ->
-                        if (v > 0) Box(Modifier.weight(v.toFloat()).height(14.dp).background(c))
+                    for (a in Activity.entries) {
+                        val v = totals[a] ?: 0.0
+                        if (v > 0) Box(Modifier.weight(v.toFloat()).height(14.dp).background(activityColor(a)))
                     }
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Legend(Palette.run, "Skiing", runS)
-                Legend(Palette.lift, "Lifts", liftS)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Legend(Palette.wait, "In line", waitS)
-                Legend(Palette.other, "Other", otherS)
+            Activity.entries.filter { (totals[it] ?: 0.0) > 0 }.chunked(2).forEach { row ->
+                Row {
+                    row.forEach { a -> Box(Modifier.weight(1f)) { Legend(activityColor(a), a.label, totals[a] ?: 0.0) } }
+                    if (row.size == 1) Box(Modifier.weight(1f))
+                }
             }
         }
     }
