@@ -14,8 +14,13 @@ data class Conditions(
     val snowDepthCm: Double?,
     val windMaxKmh: Double?,
     val weatherCode: Int?,
+    /** Sky as a station reported it (NWS); otherwise from [weatherCode]. */
+    val skyText: String? = null,
+    /** Where the sky, temperature and wind came from, and where the snow came from. */
+    val weatherSource: String? = null,
+    val snowSource: String? = null,
 ) {
-    val sky: String get() = describe(weatherCode)
+    val sky: String get() = skyText ?: describe(weatherCode)
 
     companion object {
         fun describe(code: Int?): String = when (code) {
@@ -69,13 +74,14 @@ object Weather {
         )
     }
 
-    fun format(c: Conditions): String = listOf(c.date, c.tempMinC, c.tempMaxC, c.newSnowCm, c.snowDepthCm, c.windMaxKmh, c.weatherCode)
-        .joinToString("\t") { it?.toString() ?: "" }
+    fun format(c: Conditions): String = listOf(c.date, c.tempMinC, c.tempMaxC, c.newSnowCm, c.snowDepthCm, c.windMaxKmh, c.weatherCode,
+        c.skyText, c.weatherSource, c.snowSource).joinToString("\t") { it?.toString()?.replace("\t", " ") ?: "" }
 
     fun read(text: String): Conditions? = runCatching {
-        val p = text.trim().split("\t")
+        val p = text.trimEnd('\n').split("\t")
         fun d(i: Int) = p.getOrNull(i)?.takeIf { it.isNotEmpty() }?.toDouble()
-        Conditions(p[0], d(1), d(2), d(3), d(4), d(5), p.getOrNull(6)?.takeIf { it.isNotEmpty() }?.toInt())
+        fun t(i: Int) = p.getOrNull(i)?.takeIf { it.isNotEmpty() }
+        Conditions(p[0], d(1), d(2), d(3), d(4), d(5), t(6)?.toInt(), t(7), t(8), t(9))
     }.getOrNull()
 
     @Suppress("unused")

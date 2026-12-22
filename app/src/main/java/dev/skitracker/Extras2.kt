@@ -45,27 +45,58 @@ import kotlin.math.roundToInt
 
 // ---- conditions ---------------------------------------------------------------------------
 
-/** Snow and weather for a day from Open-Meteo, fetched once and kept as conditions.txt. */
+/**
+ * Snow and weather for a day: nearest NWS station (sky, temperature, wind; last 7 days only),
+ * nearest SNOTEL station (snow depth, new snow, temperature), and the Open-Meteo model only
+ * for what the stations didn't have. Fetched once and kept as conditions.txt.
+ */
 object ConditionsRepo {
     private const val FILE = "conditions.txt"
     private fun file(ctx: Context, id: String) = File(SessionStore.dir(ctx, id), FILE)
 
+    /** Cached conditions; ones saved before station data existed don't count, so they're fetched again. */
     fun cached(ctx: Context, id: String): Conditions? =
-        file(ctx, id).takeIf { it.exists() }?.let { Weather.read(it.readText()) }
+        file(ctx, id).takeIf { it.exists() }?.let { Weather.read(it.readText()) }?.takeIf { it.weatherSource != null || it.snowSource != null }
+
+    private fun get(url: String): String {
+        val c = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15_000; readTimeout = 30_000
+            setRequestProperty("User-Agent", "SkiTracker/0.14 (Android ski log)")
+            setRequestProperty("Accept", "application/geo+json, application/json")
+        }
+        try {
+            if (c.responseCode != 200) error("HTTP ${c.responseCode} from ${URL(url).host}")
+            return c.inputStream.bufferedReader().use { it.readText() }
+        } finally { c.disconnect() }
+    }
+
+    private fun snotelStations(ctx: Context): List<dev.skitracker.core.Station> {
+        val f = File(ctx.filesDir, "snotel-stations.json")
+        if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 30L * 86_400_000) {
+            runCatching { get(dev.skitracker.core.Snotel.STATIONS_URL) }.onSuccess { f.writeText(it) }
+        }
+        return if (f.exists()) dev.skitracker.core.Snotel.stations(f.readText()) else emptyList()
+    }
 
     /** Blocking; run off the main thread. */
     fun fetch(ctx: Context, id: String, s: SessionSummary): Result<Conditions> = runCatching {
         val p = s.track.getOrNull(s.track.size / 2) ?: error("No GPS track")
-        val c = (URL(Weather.url(p.lat, p.lon, s.startMs)).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 15_000; readTimeout = 30_000
-            setRequestProperty("User-Agent", "SkiTracker/0.13 (Android)")
-        }
-        try {
-            if (c.responseCode != 200) error("Weather service answered ${c.responseCode}")
-            val cond = Weather.parse(c.inputStream.bufferedReader().use { it.readText() }) ?: error("No weather for that day")
-            file(ctx, id).writeText(Weather.format(cond))
-            cond
-        } finally { c.disconnect() }
+        val zone = java.time.ZoneId.systemDefault()
+        val day = java.time.Instant.ofEpochMilli(s.startMs).atZone(zone).toLocalDate()
+        val age = java.time.temporal.ChronoUnit.DAYS.between(day, java.time.LocalDate.now(zone))
+        val model = runCatching { Weather.parse(get(Weather.url(p.lat, p.lon, s.startMs))) }.getOrNull()
+        val nws = if (age > dev.skitracker.core.Nws.KEEP_DAYS) null else runCatching {
+            val list = dev.skitracker.core.Nws.stations(get(dev.skitracker.core.Nws.stationsUrl(get(dev.skitracker.core.Nws.pointUrl(p.lat, p.lon)))!!))
+            val st = list.firstOrNull { it.distanceKm(p.lat, p.lon) <= 40 }!!
+            st to dev.skitracker.core.Nws.summarize(get(dev.skitracker.core.Nws.observationsUrl(st.id, s.track.first().tMs, s.track.last().tMs)))!!
+        }.getOrNull()
+        val snotel = runCatching {
+            val st = dev.skitracker.core.Snotel.nearest(snotelStations(ctx), p.lat, p.lon)!!
+            st to dev.skitracker.core.Snotel.reading(get(dev.skitracker.core.Snotel.dataUrl(st.id, day.toString(), day.minusDays(1).toString())), day.toString(), day.minusDays(1).toString())!!
+        }.getOrNull()
+        val cond = dev.skitracker.core.Combine.of(day.toString(), nws, snotel, model, p.lat, p.lon) ?: error("No weather for that day")
+        file(ctx, id).writeText(Weather.format(cond))
+        cond
     }
 }
 
@@ -80,8 +111,9 @@ internal fun ConditionsCard(c: Conditions?, failed: String?, units: Units, onRet
                     fun snow(cm: Double?) = cm?.let { if (units.imperial) "%.1f in".format(it / 2.54) else "${it.roundToInt()} cm" } ?: "–"
                     fun wind(k: Double?) = k?.let { if (units.imperial) "${(it / 1.609).roundToInt()} mph" else "${it.roundToInt()} km/h" } ?: "–"
                     Text("${c.sky} · ${temp(c.tempMinC)} to ${temp(c.tempMaxC)} · wind up to ${wind(c.windMaxKmh)}", fontSize = 14.sp)
-                    Text("New snow ${snow(c.newSnowCm)} (day and night before) · base ${snow(c.snowDepthCm)}", fontSize = 14.sp)
-                    Text("Modelled weather from Open-Meteo, not a resort report", color = Palette.muted, fontSize = 12.sp)
+                    Text("New snow ${snow(c.newSnowCm)} · snow depth ${snow(c.snowDepthCm)}", fontSize = 14.sp)
+                    c.weatherSource?.let { Text("Weather: $it", color = Palette.muted, fontSize = 12.sp) }
+                    c.snowSource?.let { Text("Snow: $it", color = Palette.muted, fontSize = 12.sp) }
                 }
                 failed != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Couldn't get the weather: $failed", color = Color.Gray, fontSize = 14.sp, modifier = Modifier.weight(1f))
