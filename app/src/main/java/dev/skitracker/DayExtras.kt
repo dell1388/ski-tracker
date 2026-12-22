@@ -159,7 +159,7 @@ internal fun FixScreen(id: String, units: Units, onDone: () -> Unit) {
                 color = Palette.muted, fontSize = 13.sp,
             )
         }
-        item { AltitudeProfile(s, units) }
+        item { AltitudeProfile(s, units, rememberChartZoom(s.startMs)) }
         item {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(12.dp)) {

@@ -119,12 +119,12 @@ internal fun TurnStrip(leg: Leg, st: TurnStats) {
 
 /** G-force against distance down one run. */
 @Composable
-internal fun ForceChart(s: SessionSummary, leg: Leg, distFmt: (Double) -> String) {
+internal fun ForceChart(s: SessionSummary, leg: Leg, zoom: ChartZoom, length: Double, units: Units) {
     val pts = remember(s, leg) { Insights.forceProfile(s, leg) }
     if (pts.size < 5) return
     ChartCard("G-force down the run", "estimate, smoothed") {
-        LineChart(pts, Palette.good, yMin = 0.5, yLabel = { "%.1f".format(it) })
-        DistanceAxis(pts, distFmt)
+        LineChart(pts, Palette.good, zoom, length, "g-force", yMin = 0.5, minSpan = 0.5, yLabel = { "%.1f".format(it) })
+        DistanceAxis(length, zoom, units)
     }
 }
 
