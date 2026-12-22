@@ -1,0 +1,200 @@
+12-22 05:01:40.046   533   594 I ArtService: Dexopt result: [packageName = dev.skitracker] DexContainerFileDexoptResult{dexContainerFile=/data/app/~~2p-U6sodlAzESfuv7T3OEg==/dev.skitracker-XYdIsm--xp6hhYknj1z7Cw==/base.apk, primaryAbi=true, abi=x86_64, actualCompilerFilter=verify, status=PERFORMED, dex2oatWallTimeMillis=2198, dex2oatCpuTimeMillis=740, sizeBytes=19033600, sizeBeforeBytes=0}
+12-22 05:01:40.052   533   594 V BackupManagerService: [UserID:0] restoreAtInstall pkg=dev.skitracker token=1 restoreSet=0
+12-22 05:01:40.179   533   853 I SdkSandboxManager: No SDKs used. Skipping SDK data reconcilation for CallingInfo{mUid=10192, mPackageName='dev.skitracker, mAppProcessToken='null'}
+12-22 05:01:40.189  1110  1110 D CarrierSvcBindHelper: onPackageAdded: dev.skitracker
+12-22 05:01:40.331  1110  1410 D ImsResolver: maybeAddedImsService, packageName: dev.skitracker
+12-22 05:01:40.340   897   897 I SafetyLabelChangedBroadcastReceiver: received broadcast packageName: dev.skitracker, current user: UserHandle{0}, packageChangeEvent: NEW_INSTALL, intent user: UserHandle{0}
+12-22 05:01:40.427  1110  1110 D CarrierSvcBindHelper: onPackageModified: dev.skitracker
+12-22 05:01:40.466  1110  1410 D ImsResolver: maybeAddedImsService, packageName: dev.skitracker
+12-22 05:01:40.512  3346  3346 I AiAiEcho: AppFetcherImplV2 updateApps package:[dev.skitracker], userId:[0], reason:[package is added.].
+12-22 05:01:40.841  3654  6048 I FontLog : Package dev.skitracker has no metadata [CONTEXT service_id=132 ]
+12-22 05:01:40.945   533  2825 V SplashScreenExceptionList: SplashScreen checking exception for package dev.skitracker (target sdk:35) -> false
+12-22 05:01:40.961   886   922 V WindowManagerShell: Transition requested: android.os.BinderProxy@adf5bd2 TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.skitracker/.MainActivity } baseActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} topActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} origActivity=null realActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} numActivities=1 lastActiveTime=246842 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{android.window.IWindowContainerToken$Stub$Proxy@58044a3} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{59913a0 dev.skitracker.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-22 05:01:40.980   533  2825 I ActivityTaskManager: START u0 {flg=0x10000000 cmp=dev.skitracker/.MainActivity} with LAUNCH_SINGLE_TOP from uid 2000 (BAL_ALLOW_PERMISSION) result code=0
+12-22 05:01:41.001  3408  5990 I BlockstoreStorage: Clearing Blockstore Data for package dev.skitracker [CONTEXT service_id=258 ]
+12-22 05:01:41.125   533   572 I ActivityManager: Start proc 6142:dev.skitracker/u0a192 for next-top-activity {dev.skitracker/dev.skitracker.MainActivity}
+12-22 05:01:41.396  6142  6142 I dev.skitracker: Using CollectorTypeCC GC.
+12-22 05:01:41.405  6142  6142 W dev.skitracker: Unexpected CPU variant for x86: x86_64.
+12-22 05:01:41.405  6142  6142 W dev.skitracker: Known variants: atom, sandybridge, silvermont, goldmont, goldmont-plus, tremont, kabylake, default
+12-22 05:01:41.420  6142  6142 E dev.skitracker: Not starting debugger since process cannot load the jdwp agent.
+12-22 05:01:41.596  3346  3346 I AiAiEcho: AppFetcherImpl onPackageChanged dev.skitracker.
+12-22 05:01:41.828  3346  4188 I AiAiEcho: AppIndexer Package:[dev.skitracker] UserProfile:[0] Enabled:[true].
+12-22 05:01:41.828  3346  4188 I AiAiEcho: AppFetcherImplV2 updateApps package:[dev.skitracker], userId:[0], reason:[package is updated.].
+12-22 05:01:41.846   533  1267 D CoreBackPreview: Window{38f581f u0 Splash Screen dev.skitracker}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@687bb04, mPriority=0, mIsAnimationCallback=false}
+12-22 05:01:42.067  6142  6142 D nativeloader: Configuring clns-6 for other apk /data/app/~~2p-U6sodlAzESfuv7T3OEg==/dev.skitracker-XYdIsm--xp6hhYknj1z7Cw==/base.apk. target_sdk_version=35, uses_libraries=, library_path=/data/app/~~2p-U6sodlAzESfuv7T3OEg==/dev.skitracker-XYdIsm--xp6hhYknj1z7Cw==/lib/x86_64:/data/app/~~2p-U6sodlAzESfuv7T3OEg==/dev.skitracker-XYdIsm--xp6hhYknj1z7Cw==/base.apk!/lib/x86_64, permitted_path=/data:/mnt/expand:/data/user/0/dev.skitracker
+12-22 05:01:42.193   533   559 V WindowManager: Sent Transition #9 createdAt=12-22 05:01:40.781 via request=TransitionRequestInfo { type = OPEN, triggerTask = TaskInfo{userId=0 taskId=8 displayId=0 isRunning=true baseIntent=Intent { flg=0x10000000 cmp=dev.skitracker/.MainActivity } baseActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} topActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} origActivity=null realActivity=ComponentInfo{dev.skitracker/dev.skitracker.MainActivity} numActivities=1 lastActiveTime=246842 supportsMultiWindow=true resizeMode=1 isResizeable=true minWidth=-1 minHeight=-1 defaultMinSize=220 token=WCT{RemoteToken{4c93c41 Task{d3c4086 #8 type=standard A=10192:dev.skitracker}}} topActivityType=1 pictureInPictureParams=null shouldDockBigOverlays=false launchIntoPipHostTaskId=-1 lastParentTaskIdBeforePip=-1 displayCutoutSafeInsets=Rect(0, 128 - 0, 0) topActivityInfo=ActivityInfo{550a5e6 dev.skitracker.MainActivity} launchCookies=[] positionInParent=Point(0, 0) parentTaskId=-1 isFocused=false isVisible=false isVisibleRequested=false isSleeping=false topActivityInSizeCompat=false topActivityEligibleForLetterboxEducation= false topActivityLetterboxed= false isFromDoubleTap= false topActivityLetterboxVerticalPosition= -1 topActivityLetterboxHorizontalPosition= -1 topActivityLetterboxWidth=-1 topActivityLetterboxHeight=-1 locusId=null displayAreaFeatureId=1 cameraCompatControlState=hidden}, remoteTransition = null, displayChange = null }
+12-22 05:01:42.193   533   559 V WindowManager:     info={id=9 t=OPEN f=0x0 trk=0 r=[0@Point(0, 0)] c=[{WCT{RemoteToken{4c93c41 Task{d3c4086 #8 type=standard A=10192:dev.skitracker}}} m=OPEN f=NONE leash=Surface(name=Task=8)/@0x243814b sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0},{WCT{RemoteToken{f9ba94a Task{b77318a #1 type=home}}} m=TO_BACK f=SHOW_WALLPAPER leash=Surface(name=Task=1)/@0xaae499f sb=Rect(0, 0 - 1080, 2400) eb=Rect(0, 0 - 1080, 2400) d=0}]}
+12-22 05:01:42.483  6142  6142 V GraphicsEnvironment: ANGLE GameManagerService for dev.skitracker: false
+12-22 05:01:42.483  6142  6142 V GraphicsEnvironment: dev.skitracker is not listed in per-application setting
+12-22 05:01:43.290   533  2070 D CoreBackPreview: Window{2a04d4f u0 dev.skitracker/dev.skitracker.MainActivity}: Setting back callback OnBackInvokedCallbackInfo{mCallback=android.window.IOnBackInvokedCallback$Stub$Proxy@6987853, mPriority=0, mIsAnimationCallback=false}
+12-22 05:01:44.999   533  1858 W InputManager-JNI: Input channel object '38f581f Splash Screen dev.skitracker (client)' was disposed without first being removed with the input manager!
+12-22 05:01:45.003   533  1591 D CoreBackPreview: Window{38f581f u0 Splash Screen dev.skitracker EXITING}: Setting back callback null
+12-22 05:01:45.375   533   559 I ActivityTaskManager: Displayed dev.skitracker/.MainActivity for user 0: +3s896ms
+12-22 05:01:48.393  6142  6287 D ProfileInstaller: Installing profile for dev.skitracker
+12-22 05:01:49.923  6416  6416 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:01:49.930  6416  6416 I AndroidRuntime: Using default boot image
+12-22 05:01:49.930  6416  6416 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:01:50.115  6416  6416 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:01:51.256  6416  6416 D AndroidRuntime: Shutting down VM
+12-22 05:01:52.575   533  2527 I ImeTracker: dev.skitracker:12813cc3: onRequestHide at ORIGIN_SERVER_HIDE_INPUT reason HIDE_UNSPECIFIED_WINDOW
+12-22 05:01:52.575   533  2527 I ImeTracker: dev.skitracker:12813cc3: onCancelled at PHASE_SERVER_SHOULD_HIDE
+12-22 05:01:52.672  2894  2894 I GoogleInputMethodService: GoogleInputMethodService.onStartInput():1877 onStartInput(EditorInfo{inputType=0x0(NULL) imeOptions=0x0 privateImeOptions=null actionName=UNSPECIFIED actionLabel=null actionId=0 initialSelStart=-1 initialSelEnd=-1 initialCapsMode=0x0 hintText=null label=null packageName=dev.skitracker fieldId=0 fieldName=null extras=null}, false)
+12-22 05:01:55.233  6668  6668 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:01:55.237  6668  6668 I AndroidRuntime: Using default boot image
+12-22 05:01:55.240  6668  6668 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:01:55.324  6668  6668 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:01:56.466  6668  6668 D AndroidRuntime: Shutting down VM
+12-22 05:01:58.954  6707  6707 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:01:58.958  6707  6707 I AndroidRuntime: Using default boot image
+12-22 05:01:58.958  6707  6707 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:01:59.082  6707  6707 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:00.171  6707  6707 D AndroidRuntime: Shutting down VM
+12-22 05:02:03.883  6874  6874 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:03.892  6874  6874 I AndroidRuntime: Using default boot image
+12-22 05:02:03.892  6874  6874 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:03.991  6874  6874 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:05.063  6874  6874 D AndroidRuntime: Shutting down VM
+12-22 05:02:08.822  6945  6945 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:08.831  6945  6945 I AndroidRuntime: Using default boot image
+12-22 05:02:08.831  6945  6945 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:09.028  6945  6945 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:10.134  6945  6945 D AndroidRuntime: Shutting down VM
+12-22 05:02:13.701  6984  6984 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:13.703  6984  6984 I AndroidRuntime: Using default boot image
+12-22 05:02:13.703  6984  6984 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:13.765  6984  6984 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:14.804  6984  6984 D AndroidRuntime: Shutting down VM
+12-22 05:02:16.182  6142  6150 I dev.skitracker: Background concurrent copying GC freed 309043(9694KB) AllocSpace objects, 4(324KB) LOS objects, 45% free, 28MB/52MB, paused 1.844ms,10us total 323.575ms
+12-22 05:02:16.509  6142  6150 I dev.skitracker: Background concurrent copying GC freed 1252063(35MB) AllocSpace objects, 1(68KB) LOS objects, 20% free, 91MB/115MB, paused 501us,22us total 224.646ms
+12-22 05:02:17.351  7011  7011 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:17.355  7011  7011 I AndroidRuntime: Using default boot image
+12-22 05:02:17.355  7011  7011 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:17.438  7011  7011 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:17.512  6142  6150 I dev.skitracker: Background young concurrent copying GC freed 951889(24MB) AllocSpace objects, 0(0B) LOS objects, 27% free, 51MB/71MB, paused 13.397ms,38us total 37.540ms
+12-22 05:02:18.541  7011  7011 D AndroidRuntime: Shutting down VM
+12-22 05:02:21.520  7032  7032 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:21.524  7032  7032 I AndroidRuntime: Using default boot image
+12-22 05:02:21.524  7032  7032 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:21.583  7032  7032 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:22.617  7032  7032 D AndroidRuntime: Shutting down VM
+12-22 05:02:23.839  7056  7056 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:23.843  7056  7056 I AndroidRuntime: Using default boot image
+12-22 05:02:23.843  7056  7056 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:23.969  7056  7056 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:25.044  7056  7056 D AndroidRuntime: Shutting down VM
+12-22 05:02:37.745  7100  7100 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:37.752  7100  7100 I AndroidRuntime: Using default boot image
+12-22 05:02:37.756  7100  7100 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:37.916  7100  7100 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:38.953  7100  7100 D AndroidRuntime: Shutting down VM
+12-22 05:02:41.632  7131  7131 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:41.634  7131  7131 I AndroidRuntime: Using default boot image
+12-22 05:02:41.634  7131  7131 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:41.691  7131  7131 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:42.729  7131  7131 D AndroidRuntime: Shutting down VM
+12-22 05:02:44.699  6142  6150 I dev.skitracker: Background young concurrent copying GC freed 636248(15MB) AllocSpace objects, 2(40KB) LOS objects, 0% free, 46MB/46MB, paused 84us,24us total 275.460ms
+12-22 05:02:44.831  6142  6150 I dev.skitracker: Background concurrent copying GC freed 2270040(56MB) AllocSpace objects, 6(724KB) LOS objects, 45% free, 28MB/52MB, paused 1.637ms,39us total 131.711ms
+12-22 05:02:45.396  6142  6150 I dev.skitracker: Background young concurrent copying GC freed 225424(24MB) AllocSpace objects, 149(3880KB) LOS objects, 27% free, 38MB/52MB, paused 184us,147us total 362.579ms
+12-22 05:02:45.634  7218  7218 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:45.638  7218  7218 I AndroidRuntime: Using default boot image
+12-22 05:02:45.638  7218  7218 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:45.765  7218  7218 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:46.905  7218  7218 D AndroidRuntime: Shutting down VM
+12-22 05:02:47.301  6142  6150 I dev.skitracker: Background concurrent copying GC freed 507058(31MB) AllocSpace objects, 271(9752KB) LOS objects, 22% free, 82MB/106MB, paused 2.270ms,2.916ms total 1.555s
+12-22 05:02:49.999  7263  7263 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:50.002  7263  7263 I AndroidRuntime: Using default boot image
+12-22 05:02:50.002  7263  7263 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:50.065  7263  7263 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:51.088  7263  7263 D AndroidRuntime: Shutting down VM
+12-22 05:02:54.014  7288  7288 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:54.018  7288  7288 I AndroidRuntime: Using default boot image
+12-22 05:02:54.019  7288  7288 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:54.088  7288  7288 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:55.120  7288  7288 D AndroidRuntime: Shutting down VM
+12-22 05:02:57.955  7326  7326 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:02:57.957  7326  7326 I AndroidRuntime: Using default boot image
+12-22 05:02:57.957  7326  7326 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:02:58.013  7326  7326 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:02:59.075  7326  7326 D AndroidRuntime: Shutting down VM
+12-22 05:03:00.881  6142  6150 I dev.skitracker: Background young concurrent copying GC freed 1132639(49MB) AllocSpace objects, 247(26MB) LOS objects, 43% free, 30MB/54MB, paused 37us,21us total 308.967ms
+12-22 05:03:01.826  7379  7379 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:01.829  7379  7379 I AndroidRuntime: Using default boot image
+12-22 05:03:01.829  7379  7379 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:01.891  7379  7379 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:02.925  7379  7379 D AndroidRuntime: Shutting down VM
+12-22 05:03:05.528  7404  7404 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:05.530  7404  7404 I AndroidRuntime: Using default boot image
+12-22 05:03:05.530  7404  7404 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:05.585  7404  7404 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:06.617  7404  7404 D AndroidRuntime: Shutting down VM
+12-22 05:03:09.299  7430  7430 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:09.301  7430  7430 I AndroidRuntime: Using default boot image
+12-22 05:03:09.301  7430  7430 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:09.358  7430  7430 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:10.388  7430  7430 D AndroidRuntime: Shutting down VM
+12-22 05:03:13.335  7459  7459 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:13.339  7459  7459 I AndroidRuntime: Using default boot image
+12-22 05:03:13.339  7459  7459 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:13.438  7459  7459 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:14.493  7459  7459 D AndroidRuntime: Shutting down VM
+12-22 05:03:17.328  7489  7489 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:17.331  7489  7489 I AndroidRuntime: Using default boot image
+12-22 05:03:17.331  7489  7489 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:17.434  7489  7489 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:18.484  7489  7489 D AndroidRuntime: Shutting down VM
+12-22 05:03:21.397  7519  7519 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:21.400  7519  7519 I AndroidRuntime: Using default boot image
+12-22 05:03:21.400  7519  7519 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:21.543  7519  7519 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:22.651  7519  7519 D AndroidRuntime: Shutting down VM
+12-22 05:03:23.909  7544  7544 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:23.913  7544  7544 I AndroidRuntime: Using default boot image
+12-22 05:03:23.913  7544  7544 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:24.040  7544  7544 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:25.168  7544  7544 D AndroidRuntime: Shutting down VM
+12-22 05:03:27.099  7565  7565 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:27.102  7565  7565 I AndroidRuntime: Using default boot image
+12-22 05:03:27.102  7565  7565 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:27.216  7565  7565 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:28.319  7565  7565 D AndroidRuntime: Shutting down VM
+12-22 05:03:29.523  7590  7590 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:29.528  7590  7590 I AndroidRuntime: Using default boot image
+12-22 05:03:29.528  7590  7590 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:29.643  7590  7590 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:30.736  7590  7590 D AndroidRuntime: Shutting down VM
+12-22 05:03:47.562  6142  6150 I dev.skitracker: Background concurrent copying GC freed 986563(35MB) AllocSpace objects, 201(21MB) LOS objects, 32% free, 49MB/73MB, paused 16.386ms,24us total 1.453s
+12-22 05:03:53.580  7759  7759 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:53.584  7759  7759 I AndroidRuntime: Using default boot image
+12-22 05:03:53.585  7759  7759 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:53.724  7759  7759 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:54.764  7759  7759 D AndroidRuntime: Shutting down VM
+12-22 05:03:56.672  7785  7785 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:56.676  7785  7785 I AndroidRuntime: Using default boot image
+12-22 05:03:56.676  7785  7785 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:56.772  7785  7785 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:03:57.806  7785  7785 D AndroidRuntime: Shutting down VM
+12-22 05:03:59.735  7808  7808 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:03:59.738  7808  7808 I AndroidRuntime: Using default boot image
+12-22 05:03:59.738  7808  7808 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:03:59.794  7808  7808 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:04:00.821  7808  7808 D AndroidRuntime: Shutting down VM
+12-22 05:04:02.728  7827  7827 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:04:02.730  7827  7827 I AndroidRuntime: Using default boot image
+12-22 05:04:02.730  7827  7827 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:04:02.795  7827  7827 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:04:03.822  7827  7827 D AndroidRuntime: Shutting down VM
+12-22 05:04:05.730  7847  7847 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:04:05.732  7847  7847 I AndroidRuntime: Using default boot image
+12-22 05:04:05.732  7847  7847 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:04:05.786  7847  7847 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:04:06.821  7847  7847 D AndroidRuntime: Shutting down VM
+12-22 05:04:08.720  7868  7868 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:04:08.723  7868  7868 I AndroidRuntime: Using default boot image
+12-22 05:04:08.723  7868  7868 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:04:08.779  7868  7868 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:04:09.814  7868  7868 D AndroidRuntime: Shutting down VM
+12-22 05:04:11.992  7897  7897 D AndroidRuntime: >>>>>> START com.android.internal.os.RuntimeInit uid 2000 <<<<<<
+12-22 05:04:11.996  7897  7897 I AndroidRuntime: Using default boot image
+12-22 05:04:11.996  7897  7897 I AndroidRuntime: Leaving lock profiling enabled
+12-22 05:04:12.106  7897  7897 D AndroidRuntime: Calling main entry com.android.commands.uiautomator.Launcher
+12-22 05:04:13.202  7897  7897 D AndroidRuntime: Shutting down VM
