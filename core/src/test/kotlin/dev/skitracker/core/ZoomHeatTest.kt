@@ -76,7 +76,7 @@ class HeatTest {
         val g = assertNotNull(HeatGrid.of(listOf(d)))
         assertEquals(3, g.maxRuns)
         for (m in listOf(20.0, 300.0, 700.0, 990.0)) {
-            val c = assertNotNull(g.near(46.0 - m / k, 7.0, 30.0), "at $m m")
+            val c = assertNotNull(g.near(46.0 - m / k, 7.0, 30.0), "at $m m").cell
             assertEquals(3, c.runs, "at $m m"); assertEquals("Schoolmarm", c.trail); assertEquals(3_000_000, c.lastMs)
         }
         assertNull(g.near(46.0 - 500 / k, 7.0 + 300 / k, 30.0))
@@ -85,7 +85,9 @@ class HeatTest {
     @Test
     fun speedIsPerRunAverage() {
         val g = assertNotNull(HeatGrid.of(listOf(day(0, listOf(line(0, speed = 8.0), line(1_000_000, speed = 16.0))))))
-        val c = assertNotNull(g.near(46.0 - 600 / k, 7.0, 30.0))
+        val spot = assertNotNull(g.near(46.0 - 600 / k, 7.0, 30.0))
+        assertTrue(Geo.distanceM(spot.lat, spot.lon, 46.0 - 600 / k, 7.0) < 5)
+        val c = spot.cell
         assertEquals(12.0, c.avgSpeedMps, 0.01); assertEquals(16.0, c.topSpeedMps, 0.01)
     }
 

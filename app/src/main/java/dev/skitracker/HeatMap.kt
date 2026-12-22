@@ -98,7 +98,7 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
     val colors = remember(bands) { bandColors(bands.size) }
     var zoomDelta by remember(g) { mutableStateOf(0.0) }
     var center by remember(g) { mutableStateOf<Pair<Double, Double>?>(null) }
-    var tapped by remember(g) { mutableStateOf<Pair<Double, Double>?>(null) }
+    var tapped by remember(g) { mutableStateOf<HeatGrid.Spot?>(null) }
     var grow by remember(g) { mutableIntStateOf(0) }
     val fitC = (g.south + g.north) / 2 to (g.west + g.east) / 2
     val view = remember { DoubleArray(4) } // zoom that fits, width, height, px per dp
@@ -126,7 +126,7 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
                 val eff = view[0] + zoomDelta
                 val c = center ?: fitC
                 val at = Mercator.lat(Mercator.y(c.first, eff) + p.y - view[2] / 2, eff) to Mercator.lon(Mercator.x(c.second, eff) + p.x - view[1] / 2, eff)
-                tapped = if (g.near(at.first, at.second, tapReachM(at.first, eff, view[3])) == null) null else at
+                tapped = g.near(at.first, at.second, tapReachM(at.first, eff, view[3]))
             },
         ),
     ) {
@@ -144,7 +144,7 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
         // Zoomed out a trail is only a few pixels wide: widen it to at least 5 dp.
         val cellPx = (b.x - a.x) / g.cols
         val short = 2.5.dp.toPx() - (HeatGrid.REACH_M / g.cellM).toFloat() * cellPx
-        val need = if (short <= 0) 0 else ceil(short / cellPx).toInt().coerceIn(0, 4)
+        val need = if (short <= 0) 0 else ceil(short / cellPx).toInt().coerceIn(0, 6)
         if (need != grow) grow = need
         image?.let {
             drawImage(
@@ -154,8 +154,8 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
                 alpha = 0.92f, filterQuality = FilterQuality.Low,
             )
         }
-        tapped?.let { (la, lo) ->
-            val p = o(la, lo)
+        tapped?.let {
+            val p = o(it.lat, it.lon)
             drawCircle(Palette.bg, 9.dp.toPx(), p, style = Stroke(4.dp.toPx()))
             drawCircle(Color.White, 9.dp.toPx(), p, style = Stroke(2.dp.toPx()))
         }
@@ -175,7 +175,7 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
         Text(if (mode == HeatMode.RUNS) "  runs" else "  ${units.speedUnit} avg", color = Palette.muted, fontSize = 11.sp)
     }
     // Two lines whether or not a spot is picked, so the page doesn't move.
-    val cell = tapped?.let { (la, lo) -> g.near(la, lo, tapReachM(la, view[0] + zoomDelta, view[3])) }
+    val cell = tapped?.cell
     Text(
         when {
             cell == null -> "Tap a trail for its numbers"

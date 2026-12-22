@@ -33,6 +33,9 @@ class HeatGrid private constructor(
         internal var n = 0; internal var sum = 0.0; internal var name: String? = null
     }
 
+    /** A patch and its middle. */
+    class Spot(val cell: Cell, val lat: Double, val lon: Double)
+
     val maxRuns: Int get() = cells.maxOfOrNull { it.runs } ?: 0
     val cellCount: Int get() = cells.size
     fun allCells(): List<Cell> = cells
@@ -41,15 +44,17 @@ class HeatGrid private constructor(
         if (col !in 0 until cols || row !in 0 until rows) null else index[row * cols + col].let { if (it < 0) null else cells[it] }
 
     /** The skied patch nearest to a place, within [reachM]. */
-    fun near(lat: Double, lon: Double, reachM: Double): Cell? {
+    fun near(lat: Double, lon: Double, reachM: Double): Spot? {
         val x = (lon - west) / (east - west) * cols - 0.5
         val y = (north - lat) / (north - south) * rows - 0.5
         val r = reachM / cellM
-        var best: Cell? = null; var bestD = r
+        var best: Spot? = null; var bestD = r
         for (row in floor(y - r).toInt()..ceil(y + r).toInt()) for (col in floor(x - r).toInt()..ceil(x + r).toInt()) {
             val c = cell(col, row) ?: continue
             val d = hypot(col - x, row - y)
-            if (d < bestD || (d == bestD && best == null)) { best = c; bestD = d }
+            if (d < bestD || (d == bestD && best == null)) {
+                best = Spot(c, north - (row + 0.5) / rows * (north - south), west + (col + 0.5) / cols * (east - west)); bestD = d
+            }
         }
         return best
     }
@@ -82,8 +87,12 @@ class HeatGrid private constructor(
     companion object {
         /** Runs this close to a place count as having skied it: about half a trail's width. */
         const val REACH_M = 20.0
-        private const val CELL_M = 8.0
-        private const val MAX_SIDE = 1024
+        private const val CELL_M = 5.0
+        private const val MAX_SIDE = 1400
+        /** Places along a run this far apart mark the ground around them. */
+        private const val STEP_M = 10.0
+        /** Speed is averaged over this long each way, so one odd fix doesn't make a spot. */
+        private const val SMOOTH_MS = 4_000L
         private const val MARGIN_M = 60.0
         /** No line across a GPS gap longer than this. */
         private const val MAX_GAP_MS = 15_000L
@@ -114,7 +123,7 @@ class HeatGrid private constructor(
                     if (leg.type != LegType.RUN) continue
                     val names = d.trails?.getOrNull(li)?.segments.orEmpty().filter { !it.name.startsWith("Unnamed") }
                     touched.clear()
-                    fun stamp(lat: Double, lon: Double, speed: Double, t: Long) {
+                    fun stamp(lat: Double, lon: Double, speed: Double, top: Double, t: Long) {
                         val x = (lon - w) * kx / cell - 0.5; val y = (n - lat) * ky / cell - 0.5
                         val name = names.firstOrNull { t in it.startMs..it.endMs }?.name
                         for (row in ceil(y - r).toInt()..floor(y + r).toInt()) for (col in ceil(x - r).toInt()..floor(x + r).toInt()) {
@@ -126,24 +135,26 @@ class HeatGrid private constructor(
                             if (c.n == 0) touched += c
                             c.n++; c.sum += speed
                             if (name != null && c.name == null) c.name = name
-                            if (speed > c.topSpeedMps) c.topSpeedMps = speed
+                            if (top > c.topSpeedMps) c.topSpeedMps = top
                         }
                     }
                     // Evenly spaced along the line, not one per fix: slow parts have many more fixes.
                     val pts = Insights.legPoints(sum, leg)
+                    val v = smoothSpeed(pts)
+                    val step = max(STEP_M, cell)
                     var since = 0.0
                     for ((i, p) in pts.withIndex()) {
-                        if (i == 0) { stamp(p.lat, p.lon, p.speedMps, p.tMs); continue }
-                        val q = pts[i - 1]
-                        if (p.tMs - q.tMs > MAX_GAP_MS) { stamp(p.lat, p.lon, p.speedMps, p.tMs); since = 0.0; continue }
+                        val q = pts.getOrNull(i - 1)
+                        if (q == null || p.tMs - q.tMs > MAX_GAP_MS) { stamp(p.lat, p.lon, v[i], p.speedMps, p.tMs); since = 0.0; continue }
                         val len = Geo.distanceM(q.lat, q.lon, p.lat, p.lon)
-                        var at = cell - since
+                        val top = max(q.speedMps, p.speedMps)
+                        var at = step - since
                         while (at <= len) {
                             val u = at / len
-                            stamp(q.lat + (p.lat - q.lat) * u, q.lon + (p.lon - q.lon) * u, q.speedMps + (p.speedMps - q.speedMps) * u, q.tMs + ((p.tMs - q.tMs) * u).toLong())
-                            at += cell
+                            stamp(q.lat + (p.lat - q.lat) * u, q.lon + (p.lon - q.lon) * u, v[i - 1] + (v[i] - v[i - 1]) * u, top, q.tMs + ((p.tMs - q.tMs) * u).toLong())
+                            at += step
                         }
-                        since = len - (at - cell)
+                        since = len - (at - step)
                     }
                     for (c in touched) {
                         c.runs++; c.speedSum += c.sum / c.n; c.lastMs = leg.startMs
@@ -153,6 +164,17 @@ class HeatGrid private constructor(
                 }
             }
             return HeatGrid(s, w, n, e, cols, rows, cell, index, cells)
+        }
+
+        private fun smoothSpeed(p: List<TrackPoint>): DoubleArray {
+            val out = DoubleArray(p.size)
+            var a = 0; var b = 0; var sum = 0.0
+            for (i in p.indices) {
+                while (b < p.size && p[b].tMs <= p[i].tMs + SMOOTH_MS) sum += p[b++].speedMps
+                while (p[a].tMs < p[i].tMs - SMOOTH_MS) sum -= p[a++].speedMps
+                out[i] = max(0.0, sum / (b - a))
+            }
+            return out
         }
     }
 }
@@ -180,7 +202,7 @@ class HeatBands(val from: List<Double>, val labels: List<String>) {
             val lo = v[(v.size * 0.05).toInt().coerceAtMost(v.size - 1)] * perMps
             val hi = v[(v.size * 0.95).toInt().coerceAtMost(v.size - 1)] * perMps
             var step = 40; var base = 0
-            for (k in listOf(2, 5, 10, 15, 20, 40)) {
+            for (k in listOf(2, 3, 4, 5, 10, 15, 20, 40)) {
                 base = floor(lo / k).toInt() * k
                 if ((hi - base) / k <= 5) { step = k; break }
             }
