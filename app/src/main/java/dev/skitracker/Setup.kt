@@ -136,7 +136,7 @@ fun SetupCard(status: SetupStatus, onChanged: () -> Unit = {}) {
             }
             if (status.complete) {
                 Text(
-                    "Samsung, Xiaomi and some others also have their own app killers. If recording still stops, set Ski Tracker's battery to Unrestricted in app settings.",
+                    "Samsung, Xiaomi and some others also have their own app killers. If recording still stops, set Frostbyte's battery to Unrestricted in app settings.",
                     color = Palette.muted, fontSize = 12.sp,
                 )
                 TextButton(onClick = { ctx.startActivity(SetupStatus.appSettings(ctx)) }) { Text("Open app settings") }

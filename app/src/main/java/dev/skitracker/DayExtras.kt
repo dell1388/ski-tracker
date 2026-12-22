@@ -309,7 +309,7 @@ private fun shareImage(ctx: Context, s: SessionSummary, area: String?, u: Units,
         c.drawText(st.label, x, yy + 50, paint(Palette.muted, 36f))
         c.drawText(statValue(st, s, u), x, yy + 125, paint(Color.White, 64f, true))
     }
-    c.drawText("Ski Tracker", 60f, h - 50f, paint(Palette.accent, 34f, true))
+    c.drawText("Frostbyte", 60f, h - 50f, paint(Palette.accent, 34f, true))
     val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
     val f = File(dir, "ski-day-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(s.startMs)) + ".png")
     f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }

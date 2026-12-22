@@ -61,7 +61,7 @@ object ConditionsRepo {
     private fun get(url: String): String {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000; readTimeout = 30_000
-            setRequestProperty("User-Agent", "SkiTracker/0.14 (Android ski log)")
+            setRequestProperty("User-Agent", "Frostbyte/0.14 (Android ski log)")
             setRequestProperty("Accept", "application/geo+json, application/json")
         }
         try {

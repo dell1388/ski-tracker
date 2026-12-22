@@ -41,12 +41,12 @@ jobs:
         id: apk
         run: |
           VERSION=$(sed -n 's/.*versionName = "\(.*\)".*/\1/p' app/build.gradle.kts)
-          cp app/build/outputs/apk/release/app-release.apk "ski-tracker-$VERSION.apk"
+          cp app/build/outputs/apk/release/app-release.apk "frostbyte-$VERSION.apk"
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
-          name: ski-tracker-apk
-          path: ski-tracker-*.apk
+          name: frostbyte-apk
+          path: frostbyte-*.apk
       # Phone-friendly download: one GitHub Release per version with the .apk attached directly.
       - name: Publish release
         if: github.ref == 'refs/heads/main' && github.event_name == 'push'
@@ -55,10 +55,10 @@ jobs:
           VERSION: ${{ steps.apk.outputs.version }}
         run: |
           TAG="v$VERSION"
-          APK="ski-tracker-$VERSION.apk"
+          APK="frostbyte-$VERSION.apk"
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "$APK" --clobber
           else
-            gh release create "$TAG" "$APK" --title "Ski Tracker $VERSION" --target "$GITHUB_SHA" \
+            gh release create "$TAG" "$APK" --title "Frostbyte $VERSION" --target "$GITHUB_SHA" \
               --notes "On the phone: tap $APK under Assets, then open it to install."
           fi

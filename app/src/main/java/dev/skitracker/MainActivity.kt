@@ -185,7 +185,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Text("Ski Tracker", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        Text("Frostbyte", fontSize = 28.sp, fontWeight = FontWeight.Bold)
         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             Button(
                 onClick = { start(force = false) },
@@ -392,7 +392,7 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
         }
         SetupCard(setup)
         DemoCard()
-        Text("Ski Tracker $version", color = Palette.muted, fontSize = 12.sp)
+        Text("Frostbyte $version", color = Palette.muted, fontSize = 12.sp)
     }
 }
 

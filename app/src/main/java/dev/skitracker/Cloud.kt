@@ -186,7 +186,7 @@ object Cloud {
             requestMethod = method
             connectTimeout = 15_000
             readTimeout = 60_000
-            setRequestProperty("User-Agent", "SkiTracker/" + BuildInfo.VERSION)
+            setRequestProperty("User-Agent", "Frostbyte/" + BuildInfo.VERSION)
             if (tok != null) setRequestProperty("Authorization", "Bearer $tok")
         }
 

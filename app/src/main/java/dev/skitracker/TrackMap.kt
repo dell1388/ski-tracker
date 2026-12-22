@@ -130,7 +130,7 @@ internal object Tiles {
             val ok = runCatching {
                 val c = (URL(layer.url.format(z, x, y)).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 10_000; readTimeout = 20_000
-                    setRequestProperty("User-Agent", "SkiTracker/0.10 (Android; personal ski log)")
+                    setRequestProperty("User-Agent", "Frostbyte (Android; personal ski log)")
                 }
                 try {
                     if (c.responseCode != 200) error("HTTP ${c.responseCode}")

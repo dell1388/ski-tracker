@@ -1,4 +1,6 @@
-# Ski Tracker
+# Frostbyte
+
+Ski tracking app for Android (formerly Ski Tracker).
 
 Android app that logs ski days from the phone's own sensors. No account, no cloud, no Play Services.
 

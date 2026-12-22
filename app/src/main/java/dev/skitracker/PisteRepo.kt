@@ -33,7 +33,7 @@ object PisteRepo {
             readTimeout = 40_000
             doOutput = true
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-            setRequestProperty("User-Agent", "SkiTracker/0.2 (Android)")
+            setRequestProperty("User-Agent", "Frostbyte (Android)")
         }
         try {
             conn.outputStream.use { it.write(body.toByteArray()) }

@@ -62,7 +62,7 @@ object SessionCsv {
 object Gpx {
     fun write(summary: SessionSummary, name: String = "Ski day"): String = buildString {
         append("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n")
-        append("<gpx version=\"1.1\" creator=\"SkiTracker\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
+        append("<gpx version=\"1.1\" creator=\"Frostbyte\" xmlns=\"http://www.topografix.com/GPX/1/1\">\n")
         append("<trk><name>").append(name.replace("&", "&amp;").replace("<", "&lt;")).append("</name><trkseg>\n")
         for (p in summary.track) {
             append(String.format(Locale.US, "<trkpt lat=\"%.7f\" lon=\"%.7f\"><ele>%.1f</ele><time>%s</time></trkpt>\n",
