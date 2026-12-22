@@ -5,7 +5,7 @@ Ski tracking app for Android (formerly Ski Tracker).
 Android app that logs ski days from the phone's own sensors. No account, no cloud, no Play Services.
 
 ## What it tracks
-- **Runs** and **lifts**, split automatically by altitude (a turn needs a 25 m / 82 ft reversal); slow climbs (hiking/skinning) are tagged separately.
+- **Runs** and **lifts**, split automatically by altitude (a turn needs a 25 m / 82 ft reversal); climbs that never reach lift speed (about 1 ft/s of height) are tagged "Hiking up". A lift line or a stopped lift doesn't count against that.
 - **Vertical** (per run and total), **distance**, **top speed**, **average speed** (moving time only).
 - **Time on runs vs lifts**, peak and base altitude.
 - **Jumps**: airtime from the accelerometer (freefall ≥ 0.2 s followed by a landing impact ≥ 1.6 g), landing g.

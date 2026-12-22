@@ -64,6 +64,59 @@ class SkiAnalyzerTest {
         assertEquals(1, s.legs.count { it.type == LegType.CLIMB })
     }
 
+    /** Altitude over time from (seconds, metres per second) steps, with barometer noise. */
+    private fun climbDay(vararg steps: Pair<Int, Double>, seed: Int = 1, baroOn: Boolean = true): SessionSummary {
+        val rnd = java.util.Random(seed.toLong())
+        val gps = ArrayList<GpsFix>(); val baro = ArrayList<PressureSample>()
+        var alt = 2800.0; var lat = 39.6; var t = 1_766_000_000_000L
+        for ((sec, up) in steps) repeat(sec) {
+            alt += up
+            val v = when { up > 0.25 -> 4.5; up > 0.0 -> 0.7; up < 0.0 -> 10.0; else -> 0.0 }
+            lat += v / 111_320.0
+            gps += GpsFix(t, lat, -106.0, alt + 5 * rnd.nextGaussian(), v, 5.0, 8.0)
+            if (baroOn) baro += PressureSample(t, Geo.altToPressureHPa(alt) + 0.03 * rnd.nextGaussian())
+            t += 1000
+        }
+        return SkiAnalyzer.analyze(gps, baro)
+    }
+
+    @Test
+    fun longLineAboveTheLowestPointIsNotPartOfTheRide() {
+        // Down a run, a short walk up to the lift, 20 minutes in line, then an 8 minute ride.
+        for (seed in 1..10) for (walkUp in listOf(0.05, 0.1, 0.2)) {
+            val s = climbDay(120 to -2.5, 60 to walkUp, 1200 to 0.0, 480 to 1.0, 60 to 0.0, 120 to -2.5, seed = seed)
+            assertEquals(listOf(LegType.RUN, LegType.LIFT, LegType.RUN), s.legs.map { it.type }, "seed $seed walk $walkUp")
+            near(475.0, s.lifts[0].durationS, 25.0, "ride time")
+            near(1260.0, s.lifts[0].waitS, 40.0, "line")
+        }
+    }
+
+    @Test
+    fun liftThatStopsHalfwayIsStillALift() {
+        val s = climbDay(120 to -2.5, 100 to 0.0, 200 to 0.8, 900 to 0.0, 200 to 0.8, 60 to 0.0, 120 to -2.5)
+        assertEquals(1, s.liftCount)
+        assertEquals(0, s.legs.count { it.type == LegType.CLIMB })
+    }
+
+    @Test
+    fun realHikesStayHikes() {
+        for (seed in 1..10) for (rate in listOf(0.1, 0.15, 0.2)) for (baro in listOf(true, false)) {
+            val s = climbDay(120 to -2.5, 60 to 0.0, 900 to rate, 300 to 0.0, 600 to rate, 60 to 0.0, 120 to -2.5, seed = seed, baroOn = baro)
+            assertEquals(0, s.liftCount, "seed $seed rate $rate baro $baro")
+            assertEquals(1, s.legs.count { it.type == LegType.CLIMB }, "seed $seed rate $rate baro $baro")
+        }
+    }
+
+    @Test
+    fun demoDaysHaveNoHikes() {
+        // Demo skiers only ride lifts. Seeds 14, 25, 33 and 60 used to show one as a hike.
+        val last = 1_797_861_600_000L // Dec 21, 2026, 9:00 AM Eastern
+        for (seed in listOf(14, 25, 33, 60)) for (d in DemoData.season(5, last, seed = seed)) {
+            val s = SkiAnalyzer.analyze(d.gps, d.baro, d.jumps)
+            assertEquals(0, s.legs.count { it.type == LegType.CLIMB }, "seed $seed")
+        }
+    }
+
     @Test
     fun standingStillHasNoLegs() {
         val gps = (0..600).map { GpsFix(it * 1000L, 46.0, 7.0, 1500.0 + (it % 7) - 3, 0.2, 5.0) }

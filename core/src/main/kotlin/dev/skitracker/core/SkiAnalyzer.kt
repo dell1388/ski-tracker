@@ -28,8 +28,10 @@ object SkiAnalyzer {
         /** Run start/end = first/last point above this speed. */
         val runTrimSpeedMps: Double = 2.0,
         val minRunMovingS: Double = 20.0,
-        /** Up legs slower than this (vertical, after trimming) are climbs, not lifts. */
+        /** Lifts gain height at least this fast while running; slower is hiking or skinning. */
         val minLiftClimbMps: Double = 0.3,
+        /** Climb rate is measured this far to each side of a moment. */
+        val climbHalfWindowMs: Long = 30_000L,
         val offsetHalfWindowMs: Long = 10 * 60_000L,
         val offsetGridMs: Long = 60_000L,
         /** A gap before a lift longer than this is a break (lunch), not a queue. */
@@ -244,14 +246,40 @@ object SkiAnalyzer {
             var e = b
             while (e > s && track[e - 1].altM > top - 5.0) e--
             val dur = (track[e].tMs - track[s].tMs) / 1000.0
-            val climbRate = if (dur > 0) (track[e].altM - track[s].altM) / dur else 0.0
+            val avgRate = if (dur > 0) (track[e].altM - track[s].altM) / dur else 0.0
+            // The average alone can't tell a hike from a lift with a long line or a stoppage in it.
+            val (fastFrom, fastShare) = fastClimb(track, a, b, cfg)
+            val lift = avgRate >= cfg.minLiftClimbMps || fastShare >= 0.5
+            if (lift && fastFrom >= 0) {
+                // A line a little above the lowest point is still a line: start where the lift starts.
+                var r = fastFrom
+                while (r < e && track[r + 1].altM < track[fastFrom].altM + 5.0) r++
+                if (r > s && r < e && track[r].altM - track[s].altM < cfg.pivotM) s = r
+            }
             val st = stats(track, s, e, cfg)
             Leg(
-                if (climbRate >= cfg.minLiftClimbMps) LegType.LIFT else LegType.CLIMB,
+                if (lift) LegType.LIFT else LegType.CLIMB,
                 track[s].tMs, track[e].tMs, track[s].altM, track[e].altM,
                 st.distanceM, st.maxSpeed, st.movingS, emptyList(),
             )
         }
+    }
+
+    /** Where between [a] and [b] it first climbs at lift speed (-1 = never), and how much of the rise was that fast. */
+    private fun fastClimb(track: List<TrackPoint>, a: Int, b: Int, cfg: Config): Pair<Int, Double> {
+        var first = -1
+        var fast = 0.0
+        var lo = a
+        var hi = a
+        for (i in a until b) {
+            while (track[lo].tMs < track[i].tMs - cfg.climbHalfWindowMs) lo++
+            while (hi < b && track[hi].tMs < track[i].tMs + cfg.climbHalfWindowMs) hi++
+            val dt = (track[hi].tMs - track[lo].tMs) / 1000.0
+            if (dt <= 0 || (track[hi].altM - track[lo].altM) / dt < cfg.minLiftClimbMps) continue
+            if (first < 0) first = i
+            fast += track[i + 1].altM - track[i].altM
+        }
+        return first to fast / (track[b].altM - track[a].altM)
     }
 
     /** A leg of [type] over [startMs]..[endMs] of [track], with its stats recomputed (for edits). */
