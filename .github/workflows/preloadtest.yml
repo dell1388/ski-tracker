@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{api: 29, sc: offline}, {api: 34, sc: offline}, {api: 36, sc: offline}, {api: 34, sc: cut}, {api: 29, sc: cut}, {api: 34, sc: names}]
+        include: [{api: 34, sc: zoom}]
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}

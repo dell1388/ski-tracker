@@ -76,6 +76,15 @@ adb shell am force-stop $P; app; look cut-restarted; tap Resorts; online; tap "F
 say "remove"
 app; tap Resorts; tap Remove 1; sleep 3; look removed; sh_ "ls $N/resorts; du -sk $N"; ok "$(grep -c 'Ready without signal' ui.xml)" 1 "the other one stays whole"
 fi
+if [ $SC = zoom ]; then adb install new.apk >/dev/null; grant; app; adb shell mkdir -p $S
+F0=$(sed -n 2p core/build/day/gps.csv | cut -d, -f1); OFF=$(( ($(date -u +%s) / 86400 - 3) * 86400000 + 15*3600000 - F0 )); FIRST=$((F0+OFF)); mkdir -p seed/$FIRST
+for f in gps baro motion; do awk -F, -v o=$OFF 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);print}' core/build/day/$f.csv > seed/$FIRST/$f.csv; done
+awk -F, -v o=$OFF 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);$2=sprintf("%.0f",$2+o);print}' core/build/day/jumps.csv > seed/$FIRST/jumps.csv
+adb push seed/$FIRST /data/local/tmp/ >/dev/null; adb shell "cp -r /data/local/tmp/$FIRST $S/; chown -R \$(stat -c %u:%g $F) $S; restorecon -R $S"
+app; tap Choose; search Keystone; tap Save; ready; offline; app; tap Season; sleep 8; look season; down 1; sleep 4; look season2; down 2; sleep 4; look season3; down 2; sleep 4; look season4
+app; tap Days; sleep 3; tap "20 runs*"; sleep 6; down 8; dump
+for k in 1 2 3 4 5 6; do dump; grep -q 'Run 1 ' ui.xml && break; down 1; done
+tap "Run 1 *"; sleep 6; look run; down 1; sleep 4; look run2; down 1; sleep 4; look run3; fi
 if [ $SC = names ]; then adb install new.apk >/dev/null; grant
 for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Choose; search $q; done; fi
 kill $FEED
