@@ -25,7 +25,7 @@ object PisteRepo {
 
     /** The lifts of a preloaded resort, or the last ones saved, if they cover this place. No network. */
     fun liftsAt(ctx: Context, lat: Double, lon: Double): LiftArea? =
-        ResortStore.all(ctx).firstOrNull { it.resort.contains(lat, lon) }?.resort?.liftArea() ?:
+        runCatching { ResortStore.all(ctx).firstOrNull { it.resort.contains(lat, lon) }?.resort?.liftArea() }.getOrNull() ?:
         runCatching { LiftArea.parse(liftFile(ctx).readText()) }.getOrNull()?.takeIf { it.covers(lat, lon) }
 
     /** The saved lifts, or a download of them. Blocking; null without signal. */
@@ -41,7 +41,7 @@ object PisteRepo {
 
     /** On opening the app: get the lifts around the last known position while there may be wifi. */
     fun prefetchLifts(ctx: Context) {
-        ResortStore.all(ctx)
+        runCatching { ResortStore.all(ctx) }
         if (!SetupStatus.read(ctx).preciseLocation) return
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val at = runCatching {
