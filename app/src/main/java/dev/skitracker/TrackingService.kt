@@ -30,6 +30,7 @@ import androidx.core.content.ContextCompat
 import dev.skitracker.core.AirtimeDetector
 import dev.skitracker.core.GpsFix
 import dev.skitracker.core.Jump
+import dev.skitracker.core.LiftArea
 import dev.skitracker.core.LiveClassifier
 import dev.skitracker.core.MotionProcessor
 import dev.skitracker.core.MotionSample
@@ -222,6 +223,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             if (location.hasVerticalAccuracy()) location.verticalAccuracyMeters else Float.NaN,
             if (location.hasBearing()) location.bearing else Float.NaN,
         ) }
+        findLifts(fix)
         val cues = live.onGps(fix)
         // Battery saver: slow GPS while the live state says lift or break.
         val slow = saver && live.state in SLOW_STATES
@@ -237,6 +239,28 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 liveState = live.state,
             )
         }
+    }
+
+    private var liftArea: LiftArea? = null
+    private var liftTries = 0
+    private var nextLiftMs = 0L
+
+    /** Gets the lifts around here for the live "Lift line" state, off the recording thread, trying again until there's signal. */
+    private fun findLifts(fix: GpsFix) {
+        if (fix.tMs < nextLiftMs) return
+        nextLiftMs = fix.tMs + 60_000
+        if (liftArea?.covers(fix.lat, fix.lon) == true) return
+        nextLiftMs = fix.tMs + minOf(++liftTries, 10) * 60_000L
+        Thread({
+            val a = PisteRepo.lifts(applicationContext, fix.lat, fix.lon)
+            handler.post {
+                if (a == null || !recording) return@post
+                liftArea = a
+                liftTries = 0
+                live.lifts = a.points
+                TrackingState.update { it.copy(liftsMapped = a.points.size) }
+            }
+        }, "ski-lifts").apply { isDaemon = true; start() }
     }
 
     @Deprecated("Deprecated in Java")
@@ -367,7 +391,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
-        private const val RAW_MIN_FREE = 100L * 1024 * 1024
+        private const val RAW_MIN_FREE = 250L * 1024 * 1024
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L
         private val SLOW_STATES = setOf(dev.skitracker.core.LiveState.LIFT, dev.skitracker.core.LiveState.BREAK)

@@ -1,7 +1,9 @@
 package dev.skitracker
 
 import android.content.Context
+import android.location.LocationManager
 import dev.skitracker.core.DayRecord
+import dev.skitracker.core.LiftArea
 import dev.skitracker.core.Overpass
 import dev.skitracker.core.Piste
 import dev.skitracker.core.SessionSummary
@@ -18,6 +20,35 @@ import java.net.URLEncoder
 object PisteRepo {
     private const val FILE = "pistes.json"
 
+    /** Lifts around here, kept on the phone so the live state can check for them without signal. */
+    private fun liftFile(ctx: Context) = File(ctx.filesDir, "lifts.txt")
+
+    /** The saved lifts, if they cover this place. */
+    fun liftsAt(ctx: Context, lat: Double, lon: Double): LiftArea? =
+        runCatching { LiftArea.parse(liftFile(ctx).readText()) }.getOrNull()?.takeIf { it.covers(lat, lon) }
+
+    /** The saved lifts, or a download of them. Blocking; null without signal. */
+    @Synchronized
+    fun lifts(ctx: Context, lat: Double, lon: Double): LiftArea? = liftsAt(ctx, lat, lon) ?: runCatching {
+        val c = LiftArea.center(lat, lon)
+        val area = LiftArea.fromOverpass(c, ask(LiftArea.query(c)))
+        val tmp = File(ctx.filesDir, "lifts.tmp")
+        tmp.writeText(area.format())
+        tmp.renameTo(liftFile(ctx))
+        area
+    }.getOrNull()
+
+    /** On opening the app: get the lifts around the last known position while there may be wifi. */
+    fun prefetchLifts(ctx: Context) {
+        if (!SetupStatus.read(ctx).preciseLocation) return
+        val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        val at = runCatching {
+            @Suppress("MissingPermission")
+            lm.getProviders(true).mapNotNull { lm.getLastKnownLocation(it) }.maxByOrNull { it.time }
+        }.getOrNull() ?: return
+        lifts(ctx, at.latitude, at.longitude)
+    }
+
     private fun file(ctx: Context, id: String) = File(SessionStore.dir(ctx, id), FILE)
 
     fun cached(ctx: Context, id: String): List<Piste>? =
@@ -26,7 +57,14 @@ object PisteRepo {
     /** Blocking network call; run off the main thread. */
     fun fetch(ctx: Context, id: String, s: SessionSummary): Result<List<Piste>> = runCatching {
         val box = Overpass.bbox(s.track) ?: error("No GPS track")
-        val body = "data=" + URLEncoder.encode(Overpass.query(box), "UTF-8")
+        val text = ask(Overpass.query(box))
+        val pistes = Overpass.parse(text) // throws on a non-JSON error page, so it isn't cached
+        file(ctx, id).writeText(text)
+        pistes
+    }
+
+    private fun ask(query: String): String {
+        val body = "data=" + URLEncoder.encode(query, "UTF-8")
         val conn = (URL(Overpass.ENDPOINT).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
@@ -38,10 +76,7 @@ object PisteRepo {
         try {
             conn.outputStream.use { it.write(body.toByteArray()) }
             if (conn.responseCode != 200) error("OpenStreetMap answered ${conn.responseCode}")
-            val text = conn.inputStream.bufferedReader().use { it.readText() }
-            val pistes = Overpass.parse(text) // throws on a non-JSON error page, so it isn't cached
-            file(ctx, id).writeText(text)
-            pistes
+            return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
         }

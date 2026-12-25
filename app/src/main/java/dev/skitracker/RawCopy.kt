@@ -22,7 +22,7 @@ object RawCopy {
     val supported = Build.VERSION.SDK_INT >= 29
     private const val FOLDER = "Download/Frostbyte"
     /** Room to leave on the phone: the recording itself must never run out because of the copy. */
-    private const val MIN_FREE = 300L * 1024 * 1024
+    private const val MIN_FREE = 400L * 1024 * 1024
 
     fun hasRoom(ctx: Context): Boolean = ctx.filesDir.usableSpace > MIN_FREE
 

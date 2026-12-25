@@ -20,8 +20,10 @@ data class CueEvent(val tMs: Long, val cue: Cue, val state: LiveState)
  * WALKING (regular impacts, slow), STILL (slow, no impacts). Each must hold for a dwell time.
  *
  * Cues: start and end for SKIING and LIFT; start only for WALKING, LIFT_LINE and BREAK.
- * A short stop plays nothing. Standing still past [Config.lineS] becomes LIFT_LINE, unless it
- * follows sustained walking: then it's undecided until either a lift starts (it was a line,
+ * A short stop plays nothing. Standing still past [Config.lineS] within [Config.liftNearM] of where
+ * a lift is boarded becomes LIFT_LINE; anywhere else it stays STILL. Lifts come from the map
+ * ([lifts]) and from the ones ridden since recording started, so it works without a map after the
+ * first ride. The exception is a stop that follows sustained walking: then it's undecided until either a lift starts (it was a line,
  * only the lift cue plays) or walking resumes after [Config.breakMinS] (it was a BREAK).
  */
 class LiveClassifier(private val cfg: Config = Config()) {
@@ -46,12 +48,29 @@ class LiveClassifier(private val cfg: Config = Config()) {
         val dwellWalkS: Int = 5,
         val dwellStillS: Int = 8,
         val lineS: Double = 30.0,
+        /** How far from the boarding point a queue can reach, with room for GPS error. */
+        val liftNearM: Double = 100.0,
+        /** A ride this long teaches where its lift is boarded. */
+        val learnRideS: Double = 60.0,
         val sustainedWalkS: Double = 45.0,
         val breakMinS: Double = 180.0,
     )
 
     var state: LiveState = LiveState.UNKNOWN
         private set
+
+    /** Boarding points from the map; null or empty if not known. Safe to set from another thread. */
+    @Volatile var lifts: List<LiftPoint>? = null
+    private val ridden = ArrayList<LiftPoint>()
+    private var boarding: LiftPoint? = null
+    /** The last half minute of positions: a lift is recognised some seconds after boarding. */
+    private val recent = ArrayDeque<GpsFix>()
+
+    private fun nearLift(): Boolean {
+        val p = recent.lastOrNull() ?: return false
+        fun near(l: LiftPoint) = Geo.distanceM(p.lat, p.lon, l.lat, l.lon) <= cfg.liftNearM
+        return ridden.any(::near) || lifts.orEmpty().any(::near)
+    }
 
     // --- inputs ---------------------------------------------------------------------------
     private val altT = ArrayDeque<Long>()
@@ -92,6 +111,8 @@ class LiveClassifier(private val cfg: Config = Config()) {
         // Dwell counts are in seconds: evaluate at most once a second whatever the GPS rate.
         if (t - lastEvalMs < 950) return emptyList()
         lastEvalMs = t
+        recent.addLast(fix)
+        while (recent.first().tMs < t - 30_000) recent.removeFirst()
         return evaluate(t)
     }
 
@@ -178,7 +199,7 @@ class LiveClassifier(private val cfg: Config = Config()) {
                 candidate = null; candidateCount = 0
             }
         }
-        if (state == LiveState.STILL && !lineCued && !stillAfterWalk && (t - stateStartMs) / 1000.0 >= cfg.lineS) {
+        if (state == LiveState.STILL && !lineCued && !stillAfterWalk && (t - stateStartMs) / 1000.0 >= cfg.lineS && nearLift()) {
             lineCued = true
             state = LiveState.LIFT_LINE
             out += CueEvent(t, Cue.LIFT_LINE, state)
@@ -191,14 +212,20 @@ class LiveClassifier(private val cfg: Config = Config()) {
         val oldDurS = (sinceMs - stateStartMs) / 1000.0
         when (old) {
             LiveState.SKIING -> out += CueEvent(now, Cue.SKI_END, new)
-            LiveState.LIFT -> out += CueEvent(now, Cue.LIFT_OFF, new)
+            LiveState.LIFT -> {
+                out += CueEvent(now, Cue.LIFT_OFF, new)
+                if (oldDurS >= cfg.learnRideS) boarding?.let { ridden += it }
+            }
             LiveState.WALKING -> lastWalkS = oldDurS
             else -> Unit
         }
         val wasStill = motion(old) == LiveState.STILL
         when (new) {
             LiveState.SKIING -> out += CueEvent(now, Cue.SKI_START, new)
-            LiveState.LIFT -> out += CueEvent(now, Cue.LIFT_ON, new)
+            LiveState.LIFT -> {
+                out += CueEvent(now, Cue.LIFT_ON, new)
+                boarding = recent.firstOrNull { it.tMs >= now - BOARD_LAG_MS }?.let { LiftPoint(it.lat, it.lon) }
+            }
             LiveState.WALKING -> when {
                 wasStill && stillAfterWalk && oldDurS >= cfg.breakMinS -> {
                     // Walk → long stop → walk: that stop was a break.
@@ -218,5 +245,10 @@ class LiveClassifier(private val cfg: Config = Config()) {
         if (!(new == LiveState.WALKING && wasStill && stillAfterWalk && oldDurS < cfg.breakMinS)) stateStartMs = sinceMs
         else stateStartMs = sinceMs - (lastWalkS * 1000).toLong()
         state = new
+    }
+
+    private companion object {
+        /** About how long after boarding the climb gives a lift away. */
+        const val BOARD_LAG_MS = 15_000L
     }
 }

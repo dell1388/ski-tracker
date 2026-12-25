@@ -79,7 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         BuildInfo.VERSION = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
         Cloud.refresh(this)
-        applicationContext.let { Thread({ RawCopy.rescan(it) }, "raw-rescan").start() }
+        applicationContext.let { Thread({ RawCopy.rescan(it); PisteRepo.prefetchLifts(it) }, "ski-open").start() }
         handleSignIn(intent)
         setContent { SkiTheme { App() } }
     }
@@ -272,6 +272,7 @@ private fun LiveScreen(live: LiveState, units: Units) {
                 gpsText,
                 if (live.hasBarometer) "barometer" else "no barometer",
                 if (live.rawCopy) "raw log on, copy in Downloads" else if (live.rawLogging) "raw log on" else null,
+                live.liftsMapped?.let { "$it lifts mapped" } ?: "no lift map yet",
                 "sound: " + Settings.audio(ctx).name.lowercase(),
             ).joinToString(" · "),
             color = Palette.muted, fontSize = 13.sp,

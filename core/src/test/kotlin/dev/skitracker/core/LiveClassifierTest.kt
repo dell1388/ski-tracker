@@ -7,8 +7,15 @@ import kotlin.test.assertTrue
 
 class LiveClassifierTest {
 
-    private fun runDay(day: SyntheticDay): List<CueEvent> {
+    /** Where each lap's queue is: the simulated day moves on, so every lap has its own lift. */
+    private fun queues(day: SyntheticDay, laps: Int): List<LiftPoint> {
+        val lapS = 1040
+        return (0 until laps).map { day.gps[it * lapS + 60].let { g -> LiftPoint(g.lat, g.lon) } }
+    }
+
+    private fun runDay(day: SyntheticDay, lifts: List<LiftPoint>? = null): List<CueEvent> {
         val lc = LiveClassifier()
+        lc.lifts = lifts
         val out = ArrayList<CueEvent>()
         var a = 0
         for (i in day.gps.indices) {
@@ -24,8 +31,9 @@ class LiveClassifierTest {
 
     @Test
     fun skiDayCueSequence() {
-        val cues = runDay(SyntheticDay()).map { it.cue }
-        val lap = listOf(Cue.LIFT_LINE, Cue.LIFT_ON, Cue.LIFT_OFF, Cue.LIFT_LINE, Cue.SKI_START, Cue.SKI_END)
+        val day = SyntheticDay()
+        val cues = runDay(day, queues(day, 5)).map { it.cue }
+        val lap = listOf(Cue.LIFT_LINE, Cue.LIFT_ON, Cue.LIFT_OFF, Cue.SKI_START, Cue.SKI_END)
         // Recording ends mid-run, so the last SKI_END never comes.
         assertEquals((List(5) { lap }.flatten()).dropLast(1), cues)
     }
@@ -33,7 +41,7 @@ class LiveClassifierTest {
     @Test
     fun cueTimingIsReasonable() {
         val day = SyntheticDay(laps = 1)
-        val ev = runDay(day)
+        val ev = runDay(day, queues(day, 1))
         val t0 = day.gps.first().tMs
         fun at(c: Cue) = (ev.first { it.cue == c }.tMs - t0) / 1000.0
         // Queue 0–180 s, lift 180–680 s, stand 680–800 s, run 800–1040 s.
@@ -60,13 +68,15 @@ class LiveClassifierTest {
         val out = ArrayList<CueEvent>()
         var t = 1_766_000_000_000L
         var alt = 2800.0
+        var lat = 39.6
         private val rnd = Random(7)
 
         /** [stepHz] > 0 adds boot footfalls (2.2 g spikes) at that cadence. */
-        fun phase(seconds: Int, speed: Double, climb: Double = 0.0, stepHz: Double = 0.0, noiseG: Double = 0.04) {
+        fun phase(seconds: Int, speed: Double, climb: Double = 0.0, stepHz: Double = 0.0, noiseG: Double = 0.04, north: Double = 0.0) {
             var nextStep = t
             repeat(seconds) {
                 alt += climb
+                lat += north / 111_320.0
                 lc.onPressure(t, Geo.altToPressureHPa(alt))
                 for (j in 0 until 50) {
                     val ts = t + j * 20L
@@ -74,7 +84,7 @@ class LiveClassifierTest {
                     if (stepHz > 0 && ts >= nextStep) { g = 2.2; nextStep += (1000 / stepHz).toLong() }
                     lc.onAccel(ts, 0.0, 0.0, g * AirtimeDetector.G)
                 }
-                out += lc.onGps(GpsFix(t, 39.6, -106.0, alt, speed, 5.0))
+                out += lc.onGps(GpsFix(t, lat, -106.0, alt, speed, 5.0))
                 t += 1000
             }
         }
@@ -125,6 +135,7 @@ class LiveClassifierTest {
     fun fiveHzGpsGivesSameCues() {
         val day = SyntheticDay(laps = 2)
         val lc = LiveClassifier()
+        lc.lifts = queues(day, 2)
         val cues = ArrayList<Cue>()
         var a = 0
         for (i in day.gps.indices) {
@@ -137,7 +148,76 @@ class LiveClassifierTest {
                 cues += lc.onGps(day.gps[i].copy(tMs = t)).map { it.cue }
             }
         }
-        val lap = listOf(Cue.LIFT_LINE, Cue.LIFT_ON, Cue.LIFT_OFF, Cue.LIFT_LINE, Cue.SKI_START, Cue.SKI_END)
+        val lap = listOf(Cue.LIFT_LINE, Cue.LIFT_ON, Cue.LIFT_OFF, Cue.SKI_START, Cue.SKI_END)
         assertEquals((lap + lap).dropLast(1), cues)
+    }
+
+    // ---- lift line only near a lift --------------------------------------------------------
+
+    @Test
+    fun longStopAwayFromLiftsIsJustStopped() {
+        val s = Sim()
+        s.lc.lifts = listOf(LiftPoint(39.6, -106.0))
+        s.phase(60, 12.0, climb = -2.0, north = -10.0) // ends 600 m from the lift
+        s.phase(300, 0.0)
+        assertEquals(LiveState.STILL, s.lc.state)
+        assertTrue(Cue.LIFT_LINE !in s.cues)
+    }
+
+    @Test
+    fun longStopAtALiftIsALine() {
+        val s = Sim()
+        s.lc.lifts = listOf(LiftPoint(39.6 - 660 / 111_320.0, -106.0))
+        s.phase(60, 12.0, climb = -2.0, north = -10.0) // ends 60 m from it
+        s.phase(60, 0.0)
+        assertEquals(LiveState.LIFT_LINE, s.lc.state)
+    }
+
+    @Test
+    fun shufflingUpToTheLiftTurnsTheStopIntoALine() {
+        val s = Sim()
+        s.lc.lifts = listOf(LiftPoint(39.6, -106.0))
+        s.lat = 39.6 - 160 / 111_320.0
+        s.phase(60, 0.0)
+        assertEquals(LiveState.STILL, s.lc.state)
+        s.phase(200, 0.4, north = 0.4)
+        assertEquals(LiveState.LIFT_LINE, s.lc.state)
+    }
+
+    @Test
+    fun withoutAMapItLearnsLiftsFromRides() {
+        val s = Sim()
+        s.phase(120, 0.0)
+        assertEquals(LiveState.STILL, s.lc.state) // unknown lift, no map
+        s.phase(300, 2.5, climb = 1.2, north = 2.5) // ride 750 m
+        s.phase(90, 0.0)
+        assertEquals(LiveState.STILL, s.lc.state) // the top is not a line
+        s.phase(75, 10.0, climb = -4.8, north = -10.0) // back down
+        s.phase(60, 0.0)
+        assertEquals(LiveState.LIFT_LINE, s.lc.state)
+        assertEquals(1, s.cues.count { it == Cue.LIFT_LINE })
+    }
+
+    @Test
+    fun keystoneLiftsKeepTheirBottomEndThroughSaving() {
+        val json = javaClass.getResource("/demo/keystone.json")!!.readText()
+        val c = LiftArea.center(39.5979, -105.9412)
+        assertEquals(LiftPoint(39.6, -105.9), c)
+        val a = LiftArea.fromOverpass(c, json)
+        assertEquals(19, a.points.size)
+        assertEquals(a, LiftArea.parse(a.format()))
+        fun near(la: Double, lo: Double) = a.points.any { Geo.distanceM(it.lat, it.lon, la, lo) < 100 }
+        assertTrue(near(39.603916, -105.953871), "Peru Express, bottom")
+        assertTrue(!near(39.587303, -105.957103) && !near(39.563369, -105.914655), "tops")
+        assertTrue(a.covers(39.56, -105.93) && !a.covers(39.2, -106.8))
+    }
+
+    @Test
+    fun aServerErrorIsNotAnEmptyMap() {
+        val c = LiftPoint(39.6, -105.9)
+        for (bad in listOf("<html>busy</html>", "{}", """{"elements":[],"remark":"runtime error: Query timed out"}""")) {
+            assertTrue(runCatching { LiftArea.fromOverpass(c, bad) }.isFailure, bad)
+        }
+        assertEquals(0, LiftArea.fromOverpass(c, """{"elements":[]}""").points.size)
     }
 }
