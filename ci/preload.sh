@@ -24,7 +24,7 @@ PY
 ); [ -z "$XY" ] && { echo "FAIL no '$1' to tap"; return 1; }; adb shell input tap $XY; sleep 1.5; }
 offline() { adb shell cmd connectivity airplane-mode enable 2>/dev/null; adb shell svc wifi disable; adb shell svc data disable; sleep 4; adb shell ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && echo "FAIL still online" || echo "offline"; }
 online() { adb shell cmd connectivity airplane-mode disable 2>/dev/null; adb shell svc wifi enable; adb shell svc data enable; for i in $(seq 30); do adb shell ping -c1 -W2 8.8.8.8 >/dev/null 2>&1 && { sleep 3; echo online; return; }; sleep 2; done; echo "FAIL not online"; }
-search() { tap "Resort or town" || tap "Resort or town*"; adb shell input text "$1"; sleep 1; adb shell input keyevent 111; sleep 1; tap Search; for i in $(seq 25); do sleep 2; dump; grep -q 'text="Searching' ui.xml || break; done; look "search-$1"; }
+search() { tap "Resort or town" || tap "Resort or town*"; sleep 2; W=$(echo $1 | sed 's/%s/ /g'); for n in 1 2 3; do adb shell input text "$1"; sleep 2; dump; grep -q "text=\"$W\"" ui.xml && break; echo "typing again"; adb shell input keyevent 123; for b in $(seq 20); do adb shell input keyevent 67; done; done; adb shell input keyevent 111; sleep 1; tap Search; for i in $(seq 25); do sleep 2; dump; grep -q 'text="Searching' ui.xml || break; done; look "search-$1"; }
 ready() { for i in $(seq 60); do sleep 4; dump; grep -qE 'Ready without signal|Not saved|missing' ui.xml && ! grep -q 'Getting' ui.xml && break; done; }
 down() { for i in $(seq $1); do adb shell input swipe 500 1700 500 600 300; sleep 1; done; }
 
