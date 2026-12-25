@@ -367,7 +367,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
-        private const val RAW_MIN_FREE = 100L * 1024 * 1024
+        private const val RAW_MIN_FREE = 250L * 1024 * 1024
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L
         private val SLOW_STATES = setOf(dev.skitracker.core.LiveState.LIFT, dev.skitracker.core.LiveState.BREAK)
