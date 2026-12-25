@@ -25,6 +25,13 @@ adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev
   adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; adb emu sensor set gyroscope 0.$RANDOM:0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.3; done ) & FEED=$!
 
 case $SC in
+crash*)
+[ $SC = crashold ] && adb install old.apk || adb install new.apk; grant; rawon; sh_ "dumpsys package $P | grep versionName"
+for k in $(seq 10); do
+adb logcat -c; start >/dev/null; sleep $((9+k%5)); X=$(pid)
+sh_ "ps -A -o PID,NAME | grep -E 'providers.media|process.media' " | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; sleep 8
+Y=$(pid); [ "$X" = "$Y" ] && echo "PASS crash $k" || { echo "FAIL crash $k $X $Y"; adb logcat -d | grep -E "$P|ActivityManager: Kill|has died" | head -12; }
+stop; adb shell am force-stop $P; sleep 2; done ;;
 modes)
 adb install new.apk; grant; L=/data/media/0/Download/Frostbyte
 for m in 1 2 3; do for early in 0 1; do

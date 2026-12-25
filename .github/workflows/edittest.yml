@@ -37,10 +37,8 @@ jobs:
         include:
           - { api: 34, sc: ui, dev: pixel_6 }
           - { api: 29, sc: ui, dev: "Nexus S" }
-          - { api: 34, sc: day, dev: pixel_6 }
-          - { api: 29, sc: main, dev: pixel_6 }
-          - { api: 34, sc: main, dev: pixel_6 }
-          - { api: 36, sc: main, dev: pixel_6 }
+          - { api: 36, sc: crashold, dev: pixel_6 }
+          - { api: 36, sc: crashnew, dev: pixel_6 }
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
@@ -63,7 +61,7 @@ jobs:
           sleep 15; tail -3 emu.log; pgrep -f qemu-system || exit 1
           case $SC in day) bash ci/daytest.sh ;; ui) bash ci/uitest.sh ;; *) bash ci/rawtest.sh ;; esac
       - name: Pictures
-        if: always() && matrix.sc != 'main'
+        if: always() && matrix.sc == 'ui'
         run: |
           mkdir -p /tmp/out && cp -r pics/. /tmp/out/ && cd /tmp/out && git init -q -b edit-pics-$SC-$API && git add -A
           git -c user.name=ci -c user.email=ci@localhost commit -qm "Throwaway: screenshots"

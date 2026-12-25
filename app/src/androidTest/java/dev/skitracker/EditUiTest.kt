@@ -32,10 +32,11 @@ class EditUiTest {
     private fun saved(): List<Span> = Edits.segments(SessionStore.load(ctx, id, useCache = false))
     private fun text(tag: String) = rule.onNodeWithTag(tag, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.Text].joinToString { it.text }
     private fun list() = rule.onNodeWithTag("editor")
-    private fun wait(what: String) = rule.waitUntil(60_000) { rule.onAllNodesWithText(what, substring = true).fetchSemanticsNodes().isNotEmpty() }
+    private fun wait(what: String) = try { rule.waitUntil(60_000) { rule.onAllNodesWithText(what, substring = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {
+        log("waited for '$what'; days ${SessionStore.list(ctx).map { it to SessionStore.load(ctx, it).startMs }}"); runCatching { rule.onAllNodes(isRoot()).printToLog("EDITTEST") }; runCatching { shot("99-stuck-${what.take(8).filter { it.isLetterOrDigit() }}") }; throw e }
     private fun openDay() {
         if (SessionStore.list(ctx).isEmpty()) SessionStore.addDemoSeason(ctx, 2)
-        rule.onNodeWithText("Days").performClick()
+        (rule.onAllNodesWithText("Days") .filter(hasClickAction()))[0].performClick()
         val t = SessionStore.title(SessionStore.load(ctx, id).startMs)
         wait(t); rule.onAllNodesWithText(t, substring = true)[0].performClick()
         rule.waitUntil(60_000) { rule.onAllNodesWithTag("altitude").fetchSemanticsNodes().isNotEmpty() }
@@ -50,7 +51,7 @@ class EditUiTest {
 
     @Test fun a_editEverything() {
         SessionStore.removeDemos(ctx)
-        openDay(); shot("01-day")
+        openDay(); wait("Edit segments"); shot("01-day")
         val before = saved(); val runs = before.count { it.activity == Activity.SKIING }
         openEditor(); shot("02-editor")
         assertEquals("tabs are gone", 0, rule.onAllNodesWithText("Season").fetchSemanticsNodes().size)
@@ -107,7 +108,7 @@ class EditUiTest {
         rule.onNodeWithText("← Done").performClick(); wait("Edit segments (edited)")
         shot("20-day-after"); rule.onNode(hasScrollToNodeAction()).performScrollToIndex(0); rule.waitForIdle(); shot("21-day-top")
         rule.onNodeWithText(Units.fromPrefs(ctx).alt(t.totalVerticalM)).assertExists()
-        rule.onNodeWithText("Season").performClick(); wait("Vertical"); shot("22-season")
+        rule.onAllNodesWithText("Season").filter(hasClickAction())[0].performClick(); wait("Vertical"); shot("22-season")
         // Fixes made with 0.20 still open, and undo.
         val run = s.runs[4]
         File(SessionStore.dir(ctx, id), "edits.txt").writeText("split ${Edits.at(run)}\ntype ${Edits.at(run) + 20_000} LIFT\ntrim ${s.legs[1].startMs} ${s.endMs}\n"); SessionStore.invalidate(id)
