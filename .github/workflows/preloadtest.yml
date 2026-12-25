@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: [{api: 34, sc: zoom}]
+        include: [{api: 36, sc: offline}]
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
@@ -41,7 +41,7 @@ jobs:
           IMG="system-images;android-$API;google_apis;x86_64"
           yes | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
           echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 || echo no | avdmanager create avd -n t -k "$IMG"
-          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
+          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 6144 > emu.log 2>&1 &
           sleep 15; tail -5 emu.log; pgrep -f qemu-system || exit 1
           bash ci/preload.sh
       - name: Pictures

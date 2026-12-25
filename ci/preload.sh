@@ -35,6 +35,7 @@ echo "39.603916 -105.953871" > here
 ( while true; do set -- $(cat here); adb emu geo fix $2 $1 2830 10 0 >/dev/null 2>&1; adb emu sensor set acceleration 0:0:9.81 >/dev/null 2>&1; sleep 0.5; done ) & FEED=$!
 
 if [ $SC = offline ]; then
+adb shell settings put global stylus_handwriting_enabled 0; sleep 60
 say "update over 0.19.0 with a day on it"
 echo "39.0 -100.0" > here
 adb install old.apk >/dev/null; grant; app; rec; sleep 15; stop; adb shell am force-stop $P
@@ -48,7 +49,7 @@ adb push seed/$FIRST /data/local/tmp/ >/dev/null; adb shell "cp -r /data/local/t
 app; look record
 
 say "preload Keystone"
-tap Choose; look choose; search Keystone; has 'Ski area' "finds the ski area"
+tap Choose; look choose; grep -q "Resort or town" ui.xml || { sleep 15; tap Choose; sleep 5; look choose; }; search Keystone; has 'Ski area' "finds the ski area"
 T0=$(date +%s); tap Save; sleep 6; look saving; ready; echo "took $(( $(date +%s)-T0 )) s"; look saved; has 'Ready without signal' "saved"
 sh_ "ls -l $N/resorts; du -sk $N; du -sk $N/tiles/*"; tap "See map"; sleep 6; down 1; sleep 3; look map
 adb shell am force-stop $P
