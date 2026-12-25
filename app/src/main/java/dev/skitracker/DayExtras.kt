@@ -70,7 +70,7 @@ private fun doing(s: SessionSummary, spans: List<dev.skitracker.core.Span>, trai
             }
         }
     }
-    return dev.skitracker.core.Timeline.at(spans, t)?.label ?: "Standing"
+    return dev.skitracker.core.Timeline.at(spans, t)?.label ?: if (s.pauses.any { t in it }) "Not recording" else "Standing"
 }
 
 /** The day's map with a slider (and play) that moves a dot through the day. */

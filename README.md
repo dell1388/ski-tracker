@@ -43,7 +43,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 
 No barometer → falls back to median-filtered GPS altitude.
 
-Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`, `motion.csv`); summaries are recomputed on load, so analyzer improvements apply to old days.
+Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`, `motion.csv`). Recording again on the same date adds a `part-<startMs>/` folder inside that day, analysed by itself and joined on load (`SessionSummary.join`), so the time between counts as nothing. The recording page shows the whole day so far, worked out every 30 s on its own thread; summaries are recomputed on load, so analyzer improvements apply to old days.
 
 ## Layout
 - `core/` – pure Kotlin analytics (`SkiAnalyzer`, `AirtimeDetector`, `TrailMatcher`, `Overpass`, `Season`, CSV/GPX). Unit-tested against a simulated ski day (noise, weather drift, GPS speed glitch, injected jumps).
