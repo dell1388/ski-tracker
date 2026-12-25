@@ -22,6 +22,8 @@ data class LiveState(
     val rawLogging: Boolean = false,
     /** The raw log is also being written to Download/Frostbyte. */
     val rawCopy: Boolean = false,
+    /** Lifts known around here for the live state; null until they have been downloaded. */
+    val liftsMapped: Int? = null,
     val liveState: DetectedState = DetectedState.UNKNOWN,
 )
 
