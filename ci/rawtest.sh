@@ -24,6 +24,20 @@ adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev
   adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; adb emu sensor set gyroscope 0.$RANDOM:0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.3; done ) & FEED=$!
 
 case $SC in
+modes)
+adb install new.apk; grant; L=/data/media/0/Download/Frostbyte
+for m in 1 2 3; do for early in 0 1; do
+say "mode $m, looked at early: $early"; rawon
+adb shell "sed -i 's#</map>#<int name=\"mode\" value=\"$m\" /></map>#' /data/data/$P/shared_prefs/settings.xml"
+adb logcat -c; start; sleep 12; [ $early = 1 ] && sh_ "ls -l $D; su shell ls -l $D" >/dev/null
+sleep 33; N=$(sh_ "ls $L | sort | tail -1"); adb logcat -d | grep RAWMODE | tail -1
+echo "recording: disk $(size $L/$N) root $(size $D/$N) shell $(sh_ "su shell stat -c %s $D/$N") provider $(sh_ "content read --uri content://media/external_primary/file/$(sh_ "content query --uri content://media/external_primary/file --projection _id --where \"_display_name=\'$N\'\"" | grep -oE '[0-9]+$') | wc -c")"
+if [ $early = 0 ]; then stop; else adb shell kill -9 $(pid); sleep 3; fi
+echo "ended: disk $(size $L/$N) root $(size $D/$N) shell $(sh_ "su shell stat -c %s $D/$N")"
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 5
+echo "app opened again: disk $(size $L/$N) root $(size $D/$N) own $(size $S/$(nsess)/raw.bin.gz)"
+[ "$(size $L/$N)" = "$(size $D/$N)" ] && echo "PASS mode $m early $early" || echo "FAIL mode $m early $early"
+done; done ;;
 main)
 say "old version, then update over it"
 adb install old.apk; grant; rawon; start; sleep 20

@@ -39,6 +39,25 @@ object RawCopy {
     private fun open(ctx: Context, startMs: Long): SafeCopy.Target {
         if (!hasRoom(ctx)) throw IOException("Phone nearly full")
         val name = "frostbyte-raw-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date(startMs)) + ".bin.gz"
+        val mode = ctx.getSharedPreferences("settings", Context.MODE_PRIVATE).getInt("mode", 1)
+        android.util.Log.i("RAWMODE", "mode $mode")
+        if (mode >= 2) {
+            val f = java.io.File(android.os.Environment.getExternalStoragePublicDirectory("Download"), "Frostbyte/$name")
+            f.parentFile!!.mkdirs()
+            if (mode == 2) {
+                val o = FileOutputStream(f)
+                return object : SafeCopy.Target {
+                    override fun write(b: ByteArray) = o.write(b)
+                    override fun sync() = o.fd.sync()
+                    override fun close() { o.close(); rescan(ctx) }
+                }
+            }
+            return object : SafeCopy.Target {
+                override fun write(b: ByteArray) = FileOutputStream(f, true).use { it.write(b); it.fd.sync() }
+                override fun sync() = Unit
+                override fun close() { rescan(ctx) }
+            }
+        }
         val uri = ctx.contentResolver.insert(
             MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
             ContentValues().apply {
