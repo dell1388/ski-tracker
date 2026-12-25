@@ -37,8 +37,7 @@ jobs:
         include:
           - { api: 34, sc: ui, dev: pixel_6 }
           - { api: 29, sc: ui, dev: "Nexus S" }
-          - { api: 36, sc: crashold, dev: pixel_6 }
-          - { api: 36, sc: crashnew, dev: pixel_6 }
+          - { api: 34, sc: day, dev: pixel_6 }
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}

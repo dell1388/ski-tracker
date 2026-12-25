@@ -30,7 +30,7 @@ has() { yes_ "echo '$T' | grep -qE '$1'" "$2"; }
 sums() { sh_ "cd $1 && find . -type f -not -name '*.txt' -not -name '*.json' -not -name '*.box' | sort | xargs sha256sum"; }
 down() { for i in $(seq $1); do adb shell input swipe 500 1700 500 500 300; sleep 1; done; }
 say "a day begun with 0.20.0 goes on after the update"
-adb install old.apk; grant; rawon; start; sleep 30; stop; adb shell am force-stop $P; D1=$(nsess); H=$(sums $S/$D1)
+adb install old.apk; grant; rawon; start; sleep 65; stop; adb shell am force-stop $P; D1=$(nsess); H=$(sums $S/$D1)
 adb install -r new.apk; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 4; look record-tab; has 'adds to today' "start button says it adds to today"
 start; sleep 6; look live-early; has 'Recording' "live page up"; has 'Vertical' "stats on the live page"
 sleep 40; look live-later; has 'today since' "says since when"
@@ -59,8 +59,8 @@ X=$(pid); [ -n "$X" ] && echo "PASS alive after scrolling through everything" ||
 sleep 35; look big-after-refresh
 for i in $(seq 25); do adb shell input swipe 500 500 500 1900 150; done; sleep 2; look big-back-up
 stop; sleep 3; look big-stopped; ok "$(sh_ "ls $S | wc -l")" 1 "one day"
-adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 6; look reopened; has "$R runs" "the saved day has all $R runs"
-adb shell input swipe 500 1700 500 700 300; sleep 1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[0-9,]+ ft"[^>]*bounds="[^"]+"' | head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' '); set -- $XY; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 5; look day-page; for k in 1 2 3; do look day-page$k; echo "$T" | grep -q 'Edit segments' && break; down 1; done; has 'Edit segments .edited.' "editor offered on the finished day"; down 30; look day-end; has "Export raw log" "raw export on the finished day"
+adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 6; down 1; look reopened; has "$R runs" "the saved day has all $R runs"
+adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[0-9,]+ ft"[^>]*bounds="[^"]+"' | head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' '); set -- $XY; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 5; look day-page; for k in 1 2 3; do look day-page$k; echo "$T" | grep -q 'Edit segments' && break; down 1; done; has 'Edit segments .edited.' "editor offered on the finished day"; down 30; look day-end; has "Export raw log" "raw export on the finished day"
 ok "$(sh_ "cat $S/$ID/baro.csv $S/$ID/gps.csv $S/$ID/jumps.csv $S/$ID/motion.csv" | sha256sum)" "$(echo "$H2")" "recording files as they were"
 kill $FEED
 say "crashes"; adb logcat -d -b crash | grep -A14 $P | head -60; adb logcat -d | grep -E "Frostbyte|Stats round" | tail -20

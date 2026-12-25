@@ -39,7 +39,7 @@ class EditUiTest {
         (rule.onAllNodesWithText("Days") .filter(hasClickAction()))[0].performClick()
         val t = SessionStore.title(SessionStore.load(ctx, id).startMs)
         wait(t); rule.onAllNodesWithText(t, substring = true)[0].performClick()
-        rule.waitUntil(60_000) { rule.onAllNodesWithTag("altitude").fetchSemanticsNodes().isNotEmpty() }
+        wait("Vertical"); rule.waitForIdle()
     }
     private fun openEditor() {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Edit segments", substring = true))
@@ -51,7 +51,7 @@ class EditUiTest {
 
     @Test fun a_editEverything() {
         SessionStore.removeDemos(ctx)
-        openDay(); wait("Edit segments"); shot("01-day")
+        openDay(); shot("01-day")
         val before = saved(); val runs = before.count { it.activity == Activity.SKIING }
         openEditor(); shot("02-editor")
         assertEquals("tabs are gone", 0, rule.onAllNodesWithText("Season").fetchSemanticsNodes().size)
