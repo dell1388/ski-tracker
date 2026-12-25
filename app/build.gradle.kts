@@ -14,8 +14,8 @@ android {
         applicationId = "dev.skitracker"
         minSdk = 26
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.19.0"
+        versionCode = 25
+        versionName = "0.20.0"
     }
 
     // One fixed key (from GitHub Actions secrets) so every build installs over the last one.

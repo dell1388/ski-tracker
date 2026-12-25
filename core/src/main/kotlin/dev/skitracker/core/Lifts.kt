@@ -9,10 +9,10 @@ data class LiftPoint(val lat: Double, val lon: Double)
  * The lifts around a place, reduced to where you board them, small enough to keep for offline use.
  * OpenStreetMap draws a lift in its direction of travel, so the first point is the bottom station.
  */
-data class LiftArea(val lat: Double, val lon: Double, val points: List<LiftPoint>) {
+data class LiftArea(val lat: Double, val lon: Double, val points: List<LiftPoint>, /** A preloaded resort's edges. */ val box: Overpass.BBox? = null) {
 
     /** True if [lat], [lon] is well inside the area that was asked for. */
-    fun covers(lat: Double, lon: Double): Boolean = Geo.distanceM(this.lat, this.lon, lat, lon) <= COVER_M
+    fun covers(lat: Double, lon: Double): Boolean = if (box != null) lat in box.south..box.north && lon in box.west..box.east else Geo.distanceM(this.lat, this.lon, lat, lon) <= COVER_M
 
     fun format(): String = buildString {
         append(String.format(Locale.US, "%.1f,%.1f\n", lat, lon))

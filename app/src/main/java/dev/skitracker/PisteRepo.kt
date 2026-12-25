@@ -23,8 +23,9 @@ object PisteRepo {
     /** Lifts around here, kept on the phone so the live state can check for them without signal. */
     private fun liftFile(ctx: Context) = File(ctx.filesDir, "lifts.txt")
 
-    /** The saved lifts, if they cover this place. */
+    /** The lifts of a preloaded resort, or the last ones saved, if they cover this place. No network. */
     fun liftsAt(ctx: Context, lat: Double, lon: Double): LiftArea? =
+        ResortStore.all(ctx).firstOrNull { it.resort.contains(lat, lon) }?.resort?.liftArea() ?:
         runCatching { LiftArea.parse(liftFile(ctx).readText()) }.getOrNull()?.takeIf { it.covers(lat, lon) }
 
     /** The saved lifts, or a download of them. Blocking; null without signal. */
@@ -40,6 +41,7 @@ object PisteRepo {
 
     /** On opening the app: get the lifts around the last known position while there may be wifi. */
     fun prefetchLifts(ctx: Context) {
+        ResortStore.all(ctx)
         if (!SetupStatus.read(ctx).preciseLocation) return
         val lm = ctx.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         val at = runCatching {
@@ -67,19 +69,32 @@ object PisteRepo {
     /** Blocking network call; run off the main thread. [marginM] is how far past the track to ask. */
     fun fetch(ctx: Context, id: String, s: SessionSummary, marginM: Double = 500.0): Result<List<Piste>> = runCatching {
         val box = Overpass.bbox(s.track, marginM) ?: error("No GPS track")
-        val text = ask(Overpass.query(box))
-        val pistes = Overpass.parse(text) // throws on a non-JSON error page, so it isn't cached
-        file(ctx, id).writeText(text)
-        boxFile(ctx, id).writeText("${box.south},${box.west},${box.north},${box.east}")
-        pistes
+        val exact = Overpass.bbox(s.track, 0.0)!!
+        fun keep(text: String, b: Overpass.BBox): List<Piste> {
+            val pistes = Overpass.parse(text) // throws on a non-JSON error page, so it isn't cached
+            file(ctx, id).writeText(text)
+            boxFile(ctx, id).writeText("${b.south},${b.west},${b.north},${b.east}")
+            return pistes
+        }
+        // A preloaded resort needs no signal. An old one only stands in when there is none.
+        val whole = ResortStore.all(ctx).firstOrNull { it.resort.contains(exact) }
+        if (whole != null && System.currentTimeMillis() - whole.resort.savedMs < 30L * 86_400_000) return@runCatching keep(whole.json, whole.resort.box)
+        runCatching { ask(Overpass.query(box)) to box }.getOrElse { e ->
+            // Not all of the day was inside it: better than nothing, and "outgrown" asks again next time.
+            val part = whole ?: ResortStore.all(ctx).maxByOrNull { r -> s.track.count { r.resort.contains(it.lat, it.lon) } }
+                ?.takeIf { r -> s.track.any { r.resort.contains(it.lat, it.lon) } } ?: throw e
+            // The day may already have a map from the network that covers more.
+            if (cached(ctx, id) != null) throw e
+            part.json to part.resort.box
+        }.let { (text, b) -> keep(text, b) }
     }
 
-    private fun ask(query: String): String {
+    internal fun ask(query: String, readMs: Int = 40_000, server: String = Overpass.ENDPOINT): String {
         val body = "data=" + URLEncoder.encode(query, "UTF-8")
-        val conn = (URL(Overpass.ENDPOINT).openConnection() as HttpURLConnection).apply {
+        val conn = (URL(server).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 15_000
-            readTimeout = 40_000
+            readTimeout = readMs
             doOutput = true
             setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
             setRequestProperty("User-Agent", "Frostbyte (Android)")

@@ -258,15 +258,18 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private var liftArea: LiftArea? = null
     private var liftTries = 0
     private var nextLiftMs = 0L
+    private var nextLiftAskMs = 0L
 
     /** Gets the lifts around here for the live "Lift line" state, off the recording thread, trying again until there's signal. */
     private fun findLifts(fix: GpsFix) {
         if (fix.tMs < nextLiftMs) return
         nextLiftMs = fix.tMs + 60_000
         if (liftArea?.covers(fix.lat, fix.lon) == true) return
-        nextLiftMs = fix.tMs + minOf(++liftTries, 10) * 60_000L
+        // What's on the phone every minute (you may have just driven into a preloaded resort), the network less often.
+        val ask = fix.tMs >= nextLiftAskMs
+        if (ask) nextLiftAskMs = fix.tMs + minOf(++liftTries, 10) * 60_000L
         Thread({
-            val a = PisteRepo.lifts(applicationContext, fix.lat, fix.lon)
+            val a = PisteRepo.liftsAt(applicationContext, fix.lat, fix.lon) ?: if (ask) PisteRepo.lifts(applicationContext, fix.lat, fix.lon) else null
             handler.post {
                 if (a == null || !recording) return@post
                 liftArea = a

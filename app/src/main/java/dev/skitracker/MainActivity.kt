@@ -169,6 +169,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
         value = withContext(Dispatchers.IO) { SessionStore.list(ctx).firstOrNull()?.let { it to SessionStore.load(ctx, it) } }
     }
     val today by produceState(false, version) { value = withContext(Dispatchers.IO) { SessionStore.dayFor(ctx, System.currentTimeMillis()) != null } }
+    var resorts by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) TrackingService.start(ctx)
     }
@@ -186,6 +187,12 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
             !now.complete && !force -> askSetup = true
             else -> TrackingService.start(ctx)
         }
+    }
+
+    if (resorts) {
+        BackHandler { resorts = false }
+        ResortScreen(units, onBack = { resorts = false })
+        return
     }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -207,6 +214,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
             "Start at the base, phone in a pocket, screen off. You'll hear a cue each time the state changes.",
             color = Palette.muted, fontSize = 13.sp,
         )
+        ResortCard(onOpen = { resorts = true })
         if (!setup.complete) SetupCard(setup)
         lastDay?.let { (id, s) ->
             Text("Last day", fontWeight = FontWeight.SemiBold)

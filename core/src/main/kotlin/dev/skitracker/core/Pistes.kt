@@ -18,6 +18,8 @@ class Piste(
 /** OpenStreetMap Overpass API: query for the area around a session, and parsing of the answer. */
 object Overpass {
     const val ENDPOINT = "https://overpass-api.de/api/interpreter"
+    /** A public server with the same data, for when the main one is overloaded. */
+    const val MIRROR = "https://overpass.private.coffee/api/interpreter"
 
     data class BBox(val south: Double, val west: Double, val north: Double, val east: Double)
 

@@ -45,9 +45,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import dev.skitracker.core.Grade
 import dev.skitracker.core.Leg
 import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.TileId
 import dev.skitracker.core.TrackPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -95,27 +97,61 @@ internal object Tiles {
         /** Steepness shading made on the phone from Terrarium elevation tiles. */
         SLOPE("slope", dev.skitracker.core.Slope.TERRARIUM, dev.skitracker.core.Slope.MAX_ZOOM),
         PISTES("pistes", "https://tiles.opensnowmap.org/pistes/%d/%d/%d.png", 18),
+        /** Our own plain map, only there for preloaded resorts ([ResortStore]). Stands in for missing topo tiles. */
+        TERRAIN("terrain", "", dev.skitracker.core.Slope.MAX_ZOOM),
     }
 
     const val ATTRIBUTION = "© OpenStreetMap · OpenTopoMap · OpenSnowMap · Mapzen terrain"
 
     /** Bumped whenever a tile arrives, so maps redraw. */
     val version = MutableStateFlow(0)
-    private val mem = LruCache<String, ImageBitmap>(120)
+    private val mem = LruCache<String, ImageBitmap>(160)
     private val pending: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val failedAt = ConcurrentHashMap<String, Long>()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val gate = Semaphore(4)
+    /** Reading from the phone doesn't queue behind downloads that are waiting for a signal. */
+    private val disk = Semaphore(4)
+    private val absent = ConcurrentHashMap<String, Long>()
 
-    fun get(ctx: Context, layer: Layer, z: Int, x: Int, y: Int): ImageBitmap? {
+    /** Where a preloaded tile is kept. */
+    fun preloaded(ctx: Context, layer: Layer, t: TileId) = File(ctx.noBackupFilesDir, "tiles/${layer.dir}/${t.z}/${t.x}/${t.y}.img")
+
+    /** A preloaded tile has just been written. */
+    fun arrived(ctx: Context, t: TileId) {
+        for (l in listOf(Layer.TERRAIN, Layer.SLOPE)) failedAt.remove("${l.dir}/${t.z}/${t.x}/${t.y}")
+        for (l in listOf(Layer.TERRAIN, Layer.SLOPE)) absent.remove("${l.dir}/${t.z}/${t.x}/${t.y}")
+        version.value++
+    }
+
+    /** Preloaded tiles were deleted: don't go on showing them. */
+    fun forget() { mem.evictAll(); version.value++ }
+
+    /** The tile, or null while it's being fetched or can't be had. [fetch] false: only if it's on the phone. */
+    fun get(ctx: Context, layer: Layer, z: Int, x: Int, y: Int, fetch: Boolean = true): ImageBitmap? {
         val n = 1 shl z
         if (y < 0 || y >= n) return null
         val xx = ((x % n) + n) % n
         val key = "${layer.dir}/$z/$xx/$y"
         mem.get(key)?.let { return it }
+        // Every arrival redraws the map, so a tile that can't be had must not start another round.
+        val web = fetch && layer != Layer.TERRAIN
+        val now = System.currentTimeMillis()
+        if ((absent[key] ?: 0L) > now - 60_000 && (!web || (failedAt[key] ?: 0L) > now - 60_000)) return null
         if (pending.add(key)) scope.launch {
             try {
-                gate.withPermit { load(ctx.applicationContext, layer, z, xx, y)?.let { mem.put(key, it) } }
+                val app = ctx.applicationContext
+                val f = File(app.filesDir, "tiles/$key.png")
+                val here = f.takeIf { it.exists() } ?: preloaded(app, layer, TileId(z, xx, y)).takeIf { it.exists() }
+                val img = if (here != null) disk.withPermit { BitmapFactory.decodeFile(here.path)?.asImageBitmap() } else null
+                if (img != null) mem.put(key, img)
+                else {
+                    absent[key] = System.currentTimeMillis()
+                    if (web) {
+                        val got = gate.withPermit { download(f, layer, z, xx, y) }
+                        if (got != null) mem.put(key, got) else failedAt[key] = System.currentTimeMillis()
+                    }
+                }
             } finally {
                 pending.remove(key)
                 version.value++
@@ -124,40 +160,47 @@ internal object Tiles {
         return null
     }
 
-    private fun load(ctx: Context, layer: Layer, z: Int, x: Int, y: Int): ImageBitmap? {
-        val f = File(ctx.filesDir, "tiles/${layer.dir}/$z/$x/$y.png")
-        if (!f.exists()) {
-            val key = f.path
-            if ((failedAt[key] ?: 0L) > System.currentTimeMillis() - 60_000) return null
-            val ok = runCatching {
-                val c = (URL(layer.url.format(z, x, y)).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 10_000; readTimeout = 20_000
-                    setRequestProperty("User-Agent", "Frostbyte (Android; personal ski log)")
-                }
-                try {
-                    if (c.responseCode != 200) error("HTTP ${c.responseCode}")
-                    val bytes = c.inputStream.use { it.readBytes() }
-                    f.parentFile?.mkdirs()
-                    val tmp = File(f.path + ".part")
-                    if (layer == Layer.SLOPE) {
-                        // Elevation in, steepness shading out; only the shading is kept.
-                        val elev = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("bad tile")
-                        val n = elev.width
-                        val px = IntArray(n * n).also { elev.getPixels(it, 0, n, 0, 0, n, n) }
-                        val shaded = android.graphics.Bitmap.createBitmap(dev.skitracker.core.Slope.shade(px, n, z, y), n, n, android.graphics.Bitmap.Config.ARGB_8888)
-                        tmp.outputStream().use { shaded.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-                    } else tmp.writeBytes(bytes)
-                    tmp.renameTo(f)
-                } finally { c.disconnect() }
-            }.isSuccess
-            if (!ok) { failedAt[key] = System.currentTimeMillis(); return null }
+    private fun download(f: File, layer: Layer, z: Int, x: Int, y: Int): ImageBitmap? = runCatching {
+        val c = (URL(layer.url.format(z, x, y)).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 10_000; readTimeout = 20_000
+            setRequestProperty("User-Agent", "Frostbyte (Android; personal ski log)")
         }
-        return BitmapFactory.decodeFile(f.path)?.asImageBitmap()
+        try {
+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+            val bytes = c.inputStream.use { it.readBytes() }
+            f.parentFile?.mkdirs()
+            val tmp = File(f.path + ".part")
+            if (layer == Layer.SLOPE) {
+                // Elevation in, steepness shading out; only the shading is kept.
+                val elev = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: error("bad tile")
+                val n = elev.width
+                val px = IntArray(n * n).also { elev.getPixels(it, 0, n, 0, 0, n, n) }
+                val shaded = android.graphics.Bitmap.createBitmap(dev.skitracker.core.Slope.shade(px, n, z, y), n, n, android.graphics.Bitmap.Config.ARGB_8888)
+                tmp.outputStream().use { shaded.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+            } else tmp.writeBytes(bytes)
+            tmp.renameTo(f)
+        } finally { c.disconnect() }
+        BitmapFactory.decodeFile(f.path)?.asImageBitmap()
+    }.getOrNull()
+
+    /** A piece of a coarser tile on the phone that shows the same ground as z/x/y, up to 4 zooms out. */
+    fun coarser(ctx: Context, layer: Layer, z: Int, x: Int, y: Int): Triple<ImageBitmap, IntOffset, IntSize>? {
+        for (k in maxOf(0, z - layer.maxZoom)..4) {
+            if (z - k < 1) return null
+            if (k == 0 && layer != Layer.TERRAIN) continue // that one was just asked for
+            val img = get(ctx, layer, z - k, x shr k, y shr k, fetch = false) ?: continue
+            val part = img.width shr k
+            return Triple(img, IntOffset((x and ((1 shl k) - 1)) * part, (y and ((1 shl k) - 1)) * part), IntSize(part, part))
+        }
+        return null
     }
 }
 
 /** A line ready to draw: Web Mercator at zoom 0, so any zoom is one multiplication. */
-private class MapLine(val x: DoubleArray, val y: DoubleArray)
+internal class MapLine(val x: DoubleArray, val y: DoubleArray) {
+    val west = x.min(); val east = x.max(); val north = y.min(); val south = y.max()
+    val length: Double = (1 until x.size).sumOf { kotlin.math.hypot(x[it] - x[it - 1], y[it] - y[it - 1]) }
+}
 
 /** The last few days' lines, so scrolling a map off and back on doesn't work them out again. */
 private val lineCache = LruCache<Int, Pair<SessionSummary, Map<Leg, MapLine>>>(3)
@@ -323,11 +366,16 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
 
 private val grayFilter = androidx.compose.ui.graphics.ColorFilter.colorMatrix(androidx.compose.ui.graphics.ColorMatrix().apply { setToSaturation(0f) })
 
-/** Map tiles for a view centred on [c] (lat, lon) at zoom [eff]. [gray] keeps them quiet under a coloured map. */
-internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Context, c: Pair<Double, Double>, eff: Double, slope: Boolean = true, gray: Boolean = false) {
+/**
+ * Map tiles for a view centred on [c] (lat, lon) at zoom [eff]. [gray] keeps them quiet under a coloured map.
+ * In a preloaded resort the trails and lifts are drawn from its own data, and our terrain map stands in
+ * wherever a topo tile isn't on the phone. [offline]: only what was preloaded.
+ */
+internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Context, c: Pair<Double, Double>, eff: Double, slope: Boolean = true, gray: Boolean = false, offline: Boolean = false) {
     val w = size.width.toDouble(); val h = size.height.toDouble()
+    val resort = ResortStore.around(c.first, c.second)
     for (layer in Tiles.Layer.entries) {
-        if (layer == Tiles.Layer.SLOPE && !slope) continue
+        if (layer == Tiles.Layer.TERRAIN || layer == Tiles.Layer.SLOPE && !slope || layer == Tiles.Layer.PISTES && resort != null) continue
         val z = floor(eff).toInt().coerceIn(1, layer.maxZoom)
         val scale = 2.0.pow(eff - z)
         val czx = Mercator.x(c.second, z.toDouble()); val czy = Mercator.y(c.first, z.toDouble())
@@ -336,17 +384,68 @@ internal fun androidx.compose.ui.graphics.drawscope.DrawScope.drawTiles(ctx: Con
         if ((x1 - x0 + 1) * (y1 - y0 + 1) > 40) continue
         val tilePx = (256 * scale).toFloat()
         for (tx in x0..x1) for (ty in y0..y1) {
-            val img = Tiles.get(ctx, layer, z, tx, ty) ?: continue
+            val own = if (offline && layer == Tiles.Layer.TOPO) null else Tiles.get(ctx, layer, z, tx, ty, fetch = !offline)
+            val (img, at, part) = own?.let { Triple(it, IntOffset.Zero, IntSize(it.width, it.height)) }
+                ?: (if (resort == null) null else Tiles.coarser(ctx, if (layer == Tiles.Layer.TOPO) Tiles.Layer.TERRAIN else layer, z, tx, ty)) ?: continue
             val left = (w / 2 + (tx * 256 - czx) * scale).toFloat()
             val top = (h / 2 + (ty * 256 - czy) * scale).toFloat()
             drawImage(
-                img, srcOffset = IntOffset.Zero, srcSize = IntSize(img.width, img.height),
+                img, srcOffset = at, srcSize = part,
                 dstOffset = IntOffset(left.toInt(), top.toInt()),
                 dstSize = IntSize((left + tilePx).toInt() - left.toInt(), (top + tilePx).toInt() - top.toInt()),
                 alpha = when (layer) { Tiles.Layer.TOPO -> if (gray) 0.4f else 0.55f; Tiles.Layer.SLOPE -> 1f; else -> if (gray) 0.5f else 0.9f },
                 colorFilter = if (gray) grayFilter else null,
             )
         }
+    }
+    resort?.let { drawPistes(it, c, eff, gray) }
+}
+
+private fun mapColor(g: Grade): Color = when (g) {
+    Grade.GREEN -> Color(0xFF2E9E3E)
+    Grade.BLUE -> Color(0xFF1565C0)
+    Grade.BLACK, Grade.DOUBLE -> Color(0xFF101010)
+    Grade.FREERIDE -> Color(0xFFEF6C00)
+    Grade.UNRATED -> Color(0xFF616161)
+}
+
+/** A preloaded resort's trails and lifts, with names once there's room. */
+private fun androidx.compose.ui.graphics.drawscope.DrawScope.drawPistes(s: SavedResort, c: Pair<Double, Double>, eff: Double, gray: Boolean) {
+    val w = size.width.toDouble(); val h = size.height.toDouble()
+    val k = 2.0.pow(eff)
+    val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
+    val seen = s.lines.filter { val l = it.line; l.east * k - cx > -w / 2 && l.west * k - cx < w / 2 && l.south * k - cy > -h / 2 && l.north * k - cy < h / 2 }
+    val alpha = if (gray) 0.45f else 0.9f
+    for (p in seen.asReversed()) {
+        val l = p.line
+        val path = Path()
+        for (i in l.x.indices) {
+            val x = (w / 2 + l.x[i] * k - cx).toFloat(); val y = (h / 2 + l.y[i] * k - cy).toFloat()
+            if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+        }
+        if (p.lift) {
+            drawPath(path, Color(0xFF3A1212).copy(alpha = alpha), style = Stroke(3.dp.toPx(), cap = StrokeCap.Round))
+            drawPath(path, Color.White.copy(alpha = alpha), style = Stroke(1.2.dp.toPx(), cap = StrokeCap.Round))
+        } else drawPath(path, (if (gray) Color(0xFFB0BEC5) else mapColor(p.grade)).copy(alpha = alpha), style = Stroke(1.6.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+    }
+    if (gray || eff - log2(density.toDouble()) < 13.2) return
+    val fill = android.graphics.Paint().apply { isAntiAlias = true; textAlign = android.graphics.Paint.Align.CENTER; textSize = 10.dp.toPx(); isFakeBoldText = true; color = Color.White.toArgb() }
+    val halo = android.graphics.Paint(fill).apply { style = android.graphics.Paint.Style.STROKE; strokeWidth = 3.dp.toPx(); color = Palette.bg.toArgb() }
+    val taken = ArrayList<android.graphics.RectF>()
+    val named = HashSet<String>()
+    for (p in seen) {
+        val name = p.name ?: continue
+        val l = p.line
+        // Its middle, if that's on screen and nothing else is there.
+        val i = l.x.size / 2
+        val mx = if (l.x.size == 2) (l.x[0] + l.x[1]) / 2 else l.x[i]; val my = if (l.y.size == 2) (l.y[0] + l.y[1]) / 2 else l.y[i]
+        val x = (w / 2 + mx * k - cx).toFloat(); val y = (h / 2 + my * k - cy).toFloat()
+        val half = fill.measureText(name) / 2 + 3.dp.toPx()
+        val r = android.graphics.RectF(x - half, y - 9.dp.toPx(), x + half, y + 6.dp.toPx())
+        if (r.left < 0 || r.right > w || r.top < 0 || r.bottom > h || name in named || taken.any { android.graphics.RectF.intersects(it, r) }) continue
+        named += name; taken += r
+        drawContext.canvas.nativeCanvas.drawText(name, x, y + 3.dp.toPx(), halo)
+        drawContext.canvas.nativeCanvas.drawText(name, x, y + 3.dp.toPx(), fill)
     }
 }
 
