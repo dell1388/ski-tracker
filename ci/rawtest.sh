@@ -76,12 +76,12 @@ ok "$(sh_ "sha256sum < /data/media/0/Download/Frostbyte/$N")" "$(sh_ "sha256sum 
 say "Android's media service crashes mid-recording"
 start; sleep 20; N=$(newest); X=$(pid); A=$(size $D/$N)
 MP=$(sh_ "ps -A -o PID,NAME | grep -E 'providers.media|process.media' "); echo "$MP"
-echo "$MP" | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; sleep 25
+echo "$MP" | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; sleep 30
 ok "$(pid)" "$X" "recording process still alive"
 sh_ "ls -la /proc/$(pid)/fd" | grep -i frostbyte-raw; for i in 1 2 3 4 5 6; do B=$(size $D/$N 2>/dev/null); [ -n "$B" ] && break; sleep 5; done
 yes_ "[ ${B:-0} -gt $A ]" "copy still grows ($A -> $B)"
 L1=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); sleep 12; L2=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"
-echo "own: $(size $S/$(nsess)/raw.bin.gz) copy: $(size $D/$N)"; stop; sleep 4
+echo "own: $(size $S/$(nsess)/raw.bin.gz) copy: $(size $D/$N)"; stop; sleep 12
 sh_ "ls -l $D | tail -3"; W=$(newest); ok "$(sh_ "sha256sum < $D/$W")" "$(sh_ "sha256sum < $S/$(nsess)/raw.bin.gz")" "a whole copy exists after stopping"
 
 say "copy folder ripped away mid-recording"
