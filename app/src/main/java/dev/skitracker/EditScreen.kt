@@ -32,6 +32,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RangeSlider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -113,7 +114,7 @@ internal fun EditScreen(id: String, units: Units, onDone: () -> Unit) {
         if (next.edits != old.edits) SessionStore.saveEdits(ctx, id, next.edits)
     }
 
-    Column(Modifier.fillMaxSize().background(Palette.bg).safeDrawingPadding()) {
+    Surface(Modifier.fillMaxSize(), color = Palette.bg, contentColor = Color.White) { Column(Modifier.safeDrawingPadding()) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onDone) { Text("← Done") }
             Text("Edit segments", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
@@ -127,7 +128,7 @@ internal fun EditScreen(id: String, units: Units, onDone: () -> Unit) {
             e.segments.isEmpty() -> Text("Nothing recorded to edit.", color = Color.Gray, modifier = Modifier.padding(16.dp))
             else -> Editor(e, units, ::go)
         }
-    }
+    } }
 }
 
 @Composable
