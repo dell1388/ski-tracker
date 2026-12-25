@@ -10,7 +10,7 @@ stop() { adb shell am startservice -n $P/.TrackingService -a dev.skitracker.STOP
 pid() { sh_ pidof $P; }
 cpu() { sh_ "cat /proc/$1/stat" | awk '{print $14+$15}'; }
 dump() { for i in 1 2 3 4; do adb shell rm -f /sdcard/ui.xml; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; sh_ cat /sdcard/ui.xml > ui.xml 2>/dev/null; grep -q hierarchy ui.xml && return; sleep 1; done; }
-look() { dump; T=$(grep -oE 'text="[^"]+"' ui.xml | cut -d'"' -f2 | tr -d "'" | tr '\n' '|'); echo "$1: $T" | cut -c1-1200; adb exec-out screencap -p > pics/$API-$1.png; }
+look() { dump; T=$(grep -oE 'text="[^"]+"' ui.xml | cut -d'"' -f2 | tr -d "'" | tr '\n' '|'); echo "$1: $T" | cut -c1-1200; adb exec-out screencap -p > pics/$SC$API-$1.png; }
 has() { yes_ "echo '$T' | grep -qE '$1'" "$2"; }
 tap() { dump; XY=$(python3 - "$1" "${2:-1}" <<'PY'
 import re,sys
@@ -30,10 +30,11 @@ down() { for i in $(seq $1); do adb shell input swipe 500 1700 500 600 300; slee
 
 timeout 300 adb wait-for-device; timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 adb root; sleep 3; adb wait-for-device; adb shell settings put global hide_error_dialogs 1; sleep 8; adb shell input keyevent 82
-adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev/null; mkdir -p pics
+for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 0; done; adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev/null; mkdir -p pics
 echo "39.603916 -105.953871" > here
 ( while true; do set -- $(cat here); adb emu geo fix $2 $1 2830 10 0 >/dev/null 2>&1; adb emu sensor set acceleration 0:0:9.81 >/dev/null 2>&1; sleep 0.5; done ) & FEED=$!
 
+if [ $SC = offline ]; then
 say "update over 0.19.0 with a day on it"
 echo "39.0 -100.0" > here
 adb install old.apk >/dev/null; grant; app; rec; sleep 15; stop; adb shell am force-stop $P
@@ -65,14 +66,17 @@ adb shell am force-stop $P
 say "no signal: search"
 app; tap Resorts; search Vail; has 'No internet connection' "search says why it failed"
 
+fi
+if [ $SC = cut ]; then adb install new.apk >/dev/null; grant; app; tap Choose; search Keystone; tap Save; ready; look first
 say "signal lost halfway, then finished"
 online; app; tap Resorts; search Killington; has 'Killington' "finds Killington"; tap Save
 for i in $(seq 60); do C=$(sh_ "find $N/tiles/terrain -name '*.img' | wc -l"); [ -n "$C0T" ] || C0T=$C; [ $C -gt $((C0T+25)) ] && break; sleep 0.5; done; offline
 ready; look cut; has 'part of the map is missing' "says the map is unfinished"; has 'Finish map' "offers to finish"
 adb shell am force-stop $P; app; look cut-restarted; tap Resorts; online; tap "Finish map"; ready; look finished; ok "$(grep -c 'Ready without signal' ui.xml)" 2 "both resorts complete"
-say "other names"
-for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Resorts; search $q; done
 say "remove"
 app; tap Resorts; tap Remove 1; sleep 3; look removed; sh_ "ls $N/resorts; du -sk $N"; ok "$(grep -c 'Ready without signal' ui.xml)" 1 "the other one stays whole"
+fi
+if [ $SC = names ]; then adb install new.apk >/dev/null; grant
+for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Resorts; search $q; done
 kill $FEED
 say "crashes"; adb logcat -d -b crash | grep -A12 $P | head -60

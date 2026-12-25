@@ -11,8 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34, 36]
-        sc: [main]
+        include: [{api: 29, sc: offline}, {api: 34, sc: offline}, {api: 36, sc: offline}, {api: 34, sc: cut}, {api: 29, sc: cut}, {api: 34, sc: names}]
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
@@ -46,8 +45,8 @@ jobs:
           sleep 15; tail -5 emu.log; pgrep -f qemu-system || exit 1
           bash ci/preload.sh
       - name: Pictures
-        if: always() && matrix.api != 36
+        if: always() && matrix.api == 34
         run: |
-          mkdir -p /tmp/out && cp pics/*.png /tmp/out/ && cd /tmp/out && git init -q -b preload-pics-$API && git add -A
+          mkdir -p /tmp/out && cp pics/*.png /tmp/out/ && cd /tmp/out && git init -q -b preload-pics-$SC && git add -A
           git -c user.name=ci -c user.email=ci@localhost commit -qm "Throwaway: screenshots"
-          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" preload-pics-$API
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" preload-pics-$SC
