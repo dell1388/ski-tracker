@@ -81,10 +81,11 @@ F0=$(sed -n 2p core/build/day/gps.csv | cut -d, -f1); OFF=$(( ($(date -u +%s) / 
 for f in gps baro motion; do awk -F, -v o=$OFF 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);print}' core/build/day/$f.csv > seed/$FIRST/$f.csv; done
 awk -F, -v o=$OFF 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);$2=sprintf("%.0f",$2+o);print}' core/build/day/jumps.csv > seed/$FIRST/jumps.csv
 adb push seed/$FIRST /data/local/tmp/ >/dev/null; adb shell "cp -r /data/local/tmp/$FIRST $S/; chown -R \$(stat -c %u:%g $F) $S; restorecon -R $S"
-app; tap Choose; search Keystone; tap Save; ready; offline; app; tap Season; sleep 8; look season; down 1; sleep 4; look season2; down 2; sleep 4; look season3; down 2; sleep 4; look season4
-app; tap Days; sleep 3; tap "20 runs*"; sleep 6; down 8; dump
-for k in 1 2 3 4 5 6; do dump; grep -q 'Run 1 ' ui.xml && break; down 1; done
-tap "Run 1 *"; sleep 6; look run; down 1; sleep 4; look run2; down 1; sleep 4; look run3; fi
+adb shell settings put global stylus_handwriting_enabled 0; adb shell settings put secure stylus_handwriting_enabled 0
+app; tap Choose; tap "Resort or town"; sleep 4; app; tap Choose; search Keystone; tap Save || { app; tap Choose; search Keystone; tap Save || exit 1; }; ready; offline
+app; tap Season; sleep 8; down 1; sleep 5; look season
+app; tap Days; sleep 3; tap "20 runs*"; sleep 6; down 11
+for k in 1 2 3 4 5 6; do dump; grep -q 'text="Run 9 ' ui.xml && break; down 1; done; tap "Run 9 *"; sleep 7; look run; down 1; sleep 5; look run2; down 1; sleep 4; look run3; X=$(pid); yes_ "[ -n '$X' ]" "still running"; fi
 if [ $SC = names ]; then adb install new.apk >/dev/null; grant
 for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Choose; search $q; done; fi
 kill $FEED
