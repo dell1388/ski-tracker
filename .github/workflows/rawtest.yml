@@ -12,8 +12,10 @@ jobs:
       fail-fast: false
       matrix:
         api: [29, 34]
+        sc: [full-old, full-new, media]
     env:
       API: ${{ matrix.api }}
+      SC: ${{ matrix.sc }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -40,4 +42,4 @@ jobs:
           yes | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
           echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 || echo no | avdmanager create avd -n t -k "$IMG"
           nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
-          bash ci/rawtest.sh
+          bash ci/rawtest2.sh
