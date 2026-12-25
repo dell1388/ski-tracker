@@ -204,8 +204,9 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
     val fitPts = remember(pts, highlight) {
         highlight?.let { h -> pts.filter { it.tMs in h.startMs..h.endMs }.takeIf { it.size >= 2 } } ?: pts
     }
-    var zoomDelta by remember(s, highlight) { mutableStateOf(0.0) }
-    var center by remember(s, highlight) { mutableStateOf<Pair<Double, Double>?>(null) } // lat, lon
+    // By day, not by summary: today's grows every half minute and shouldn't jump back.
+    var zoomDelta by remember(id ?: s, highlight) { mutableStateOf(0.0) }
+    var center by remember(id ?: s, highlight) { mutableStateOf<Pair<Double, Double>?>(null) } // lat, lon
     val view = remember { FloatArray(3) } // last fit zoom, width, height
 
     ChartCard(title, "${runs.size} runs") {

@@ -43,6 +43,17 @@ object TrackingState {
     private val _state = MutableStateFlow(LiveState())
     val state: StateFlow<LiveState> = _state.asStateFlow()
 
+    /** Set while the recording page is on screen. */
+    @Volatile var watched = false
+        private set
+    /** Set by the recorder: brings the stats up to date now. */
+    @Volatile var onWatch: (() -> Unit)? = null
+
+    fun watch(on: Boolean) {
+        watched = on
+        if (on) onWatch?.invoke()
+    }
+
     fun update(f: (LiveState) -> LiveState) {
         _state.atomicUpdate(f)
     }

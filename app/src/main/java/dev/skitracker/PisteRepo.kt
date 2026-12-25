@@ -54,12 +54,23 @@ object PisteRepo {
     fun cached(ctx: Context, id: String): List<Piste>? =
         file(ctx, id).takeIf { it.exists() }?.let { runCatching { Overpass.parse(it.readText()) }.getOrNull() }
 
-    /** Blocking network call; run off the main thread. */
-    fun fetch(ctx: Context, id: String, s: SessionSummary): Result<List<Piste>> = runCatching {
-        val box = Overpass.bbox(s.track) ?: error("No GPS track")
+    private fun boxFile(ctx: Context, id: String) = File(SessionStore.dir(ctx, id), "pistes.box")
+
+    /** True if the day has gone past the edge of its saved map, which can happen when it went on after the map was fetched. */
+    fun outgrown(ctx: Context, id: String, s: SessionSummary): Boolean {
+        val b = runCatching { boxFile(ctx, id).readText().trim().split(',').map { it.toDouble() } }.getOrNull()?.takeIf { it.size == 4 }
+            ?: return SessionStore.parts(ctx, id).size > 1
+        val t = Overpass.bbox(s.track, 0.0) ?: return false
+        return t.south < b[0] || t.west < b[1] || t.north > b[2] || t.east > b[3]
+    }
+
+    /** Blocking network call; run off the main thread. [marginM] is how far past the track to ask. */
+    fun fetch(ctx: Context, id: String, s: SessionSummary, marginM: Double = 500.0): Result<List<Piste>> = runCatching {
+        val box = Overpass.bbox(s.track, marginM) ?: error("No GPS track")
         val text = ask(Overpass.query(box))
         val pistes = Overpass.parse(text) // throws on a non-JSON error page, so it isn't cached
         file(ctx, id).writeText(text)
+        boxFile(ctx, id).writeText("${box.south},${box.west},${box.north},${box.east}")
         pistes
     }
 
@@ -82,8 +93,7 @@ object PisteRepo {
         }
     }
 
-    fun day(ctx: Context, id: String): DayRecord {
-        val s = SessionStore.load(ctx, id)
+    fun day(ctx: Context, id: String, s: SessionSummary = SessionStore.load(ctx, id)): DayRecord {
         val text = file(ctx, id).takeIf { it.exists() }?.readText()
         val pistes = text?.let { runCatching { Overpass.parse(it) }.getOrNull() }
         val trails = pistes?.let { TrailMatcher.match(s, it) }

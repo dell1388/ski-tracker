@@ -46,9 +46,14 @@ private sealed interface TrailState {
 }
 
 @Composable
-internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null) {
+internal fun DetailScreen(
+    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null,
+    /** Today's stats so far, for the recording page; [liveHeader] then takes the place of the title. */
+    live: SessionSummary? = null, liveHeader: (@Composable () -> Unit)? = null,
+) {
     val ctx = LocalContext.current
-    var day by remember(id) { mutableStateOf<DayRecord?>(null) }
+    var day by remember(id) { mutableStateOf(live?.let { DayRecord(id, it) }) }
+    var mapTriedMs by remember(id) { mutableStateOf(0L) }
     var trailState by remember(id) { mutableStateOf<TrailState>(TrailState.Loading) }
     var attempt by remember(id) { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -61,32 +66,42 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
         return
     }
 
-    LaunchedEffect(id, attempt) {
-        val d = withContext(Dispatchers.IO) { PisteRepo.day(ctx, id) }
+    LaunchedEffect(id, attempt, live) {
+        val d = withContext(Dispatchers.IO) { if (live != null) PisteRepo.day(ctx, id, live) else PisteRepo.day(ctx, id) }
         day = d
-        if (d.trails != null || d.summary.legs.isEmpty()) { trailState = TrailState.Done; return@LaunchedEffect }
-        trailState = TrailState.Loading
-        val r = withContext(Dispatchers.IO) { PisteRepo.fetch(ctx, id, d.summary) }
+        val enough = d.summary.legs.isEmpty() || (d.trails != null && !withContext(Dispatchers.IO) { PisteRepo.outgrown(ctx, id, d.summary) })
+        if (enough) { trailState = TrailState.Done; return@LaunchedEffect }
+        if (live != null) {
+            // The live page comes by every 30 s: ask the map server now and then, and for the ground still ahead.
+            if (System.currentTimeMillis() - mapTriedMs < 5 * 60_000) return@LaunchedEffect
+            mapTriedMs = System.currentTimeMillis()
+        }
+        if (d.trails == null) trailState = TrailState.Loading
+        val r = withContext(Dispatchers.IO) { PisteRepo.fetch(ctx, id, d.summary, if (live != null) 3_000.0 else 500.0) }
         r.onSuccess { pistes ->
             day = d.copy(trails = withContext(Dispatchers.Default) { TrailMatcher.match(d.summary, pistes) }, area = withContext(Dispatchers.IO) { PisteRepo.area(ctx, id) })
             trailState = TrailState.Done
-        }.onFailure { trailState = TrailState.Failed(it.message ?: "No connection") }
+        }.onFailure { trailState = if (d.trails != null) TrailState.Done else TrailState.Failed(it.message ?: "No connection") }
     }
 
     var cond by remember(id) { mutableStateOf<dev.skitracker.core.Conditions?>(null) }
     var condFailed by remember(id) { mutableStateOf<String?>(null) }
     var condAttempt by remember(id) { mutableIntStateOf(0) }
-    LaunchedEffect(id, condAttempt, day != null) {
+    // Weather saved while the day was still going is fetched again: hourly on the recording page, once for a finished day.
+    LaunchedEffect(id, condAttempt, day?.summary?.track?.isNotEmpty(), live?.let { it.endMs / 3_600_000 }) {
         val d = day ?: return@LaunchedEffect
         cond = withContext(Dispatchers.IO) { ConditionsRepo.cached(ctx, id) }
-        if (cond != null || d.summary.track.isEmpty()) return@LaunchedEffect
+        val from = if (live != null) System.currentTimeMillis() - 3_600_000 else d.summary.endMs
+        val old = withContext(Dispatchers.IO) { ConditionsRepo.olderThan(ctx, id, from) }
+        if ((cond != null && !old) || d.summary.track.isEmpty()) return@LaunchedEffect
         condFailed = null
         withContext(Dispatchers.IO) { ConditionsRepo.fetch(ctx, id, d.summary) }
-            .onSuccess { cond = it }.onFailure { condFailed = it.message ?: "No connection" }
+            .onSuccess { cond = it }.onFailure { if (cond == null) condFailed = it.message ?: "No connection" }
     }
 
     val rec = day ?: run { Text("Loading…", color = Color.Gray); return }
     val s = rec.summary
+    val growing = live != null || SessionStore.isRecording(id)
     val runs = remember(s) { Insights.runs(s) }
     val highlights = remember(s) { Insights.highlights(s, runs) }
     var openRun by remember(id) { mutableStateOf(initialRun) }
@@ -109,7 +124,7 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
     }
 
     LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
+        if (liveHeader != null) item { liveHeader() } else item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("← Back") }
                 Text(SessionStore.title(s.startMs) + if (SessionStore.isDemo(ctx, id)) " · demo" else "", fontWeight = FontWeight.SemiBold)
@@ -203,25 +218,24 @@ internal fun DetailScreen(id: String, units: Units, onBack: () -> Unit, onDelete
                     ctx.startActivity(Intent.createChooser(send, "Export GPX"))
                 }) { Text("Export GPX") }
                 OutlinedButton(onClick = { sharing = true }) { Text("Share") }
-                OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
+                if (!growing) OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
             }
         }
-        item {
+        // Not while the files are still being written.
+        if (!growing) item {
             OutlinedButton(onClick = { fixing = true }) {
                 Text(if (SessionStore.edits(ctx, id).isEmpty()) "Fix up runs and lifts" else "Fix up runs and lifts (edited)")
             }
         }
-        SessionStore.rawFile(ctx, id)?.let { raw ->
-            item {
-                OutlinedButton(onClick = {
-                    val uri = SessionStore.exportRaw(ctx, id, s.startMs) ?: return@OutlinedButton
-                    val send = Intent(Intent.ACTION_SEND)
-                        .setType("application/gzip")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    ctx.startActivity(Intent.createChooser(send, "Export raw log"))
-                }) { Text(String.format("Export raw log (%.1f MB)", raw.length() / 1e6)) }
-            }
+        val raw = if (growing) emptyList() else SessionStore.rawFiles(ctx, id)
+        if (raw.isNotEmpty()) item {
+            OutlinedButton(onClick = {
+                val uris = ArrayList(SessionStore.exportRaw(ctx, id))
+                val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                send.setType("application/gzip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                ctx.startActivity(Intent.createChooser(send, "Export raw log"))
+            }) { Text(String.format("Export raw log (%s%.1f MB)", if (raw.size > 1) "${raw.size} files, " else "", raw.sumOf { it.length() } / 1e6)) }
         }
     }
 

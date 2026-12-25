@@ -17,7 +17,8 @@ import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * Sessions live in files/sessions/<startMs>/ as raw CSV. Summaries are recomputed from the raw
+ * Days live in files/sessions/<startMs>/ as raw CSV. Recording again the same day goes into its own
+ * folder inside that one (part-<startMs>/), so it can't damage what's there, and is joined on load. Summaries are recomputed from the raw
  * data on load (cheap), so improving the analyzer improves old sessions too.
  */
 object SessionStore {
@@ -33,8 +34,31 @@ object SessionStore {
 
     fun dir(ctx: Context, id: String): File = File(root(ctx), id)
 
-    fun newSessionDir(ctx: Context, startMs: Long): File =
-        File(root(ctx), startMs.toString()).apply { mkdirs() }
+    private const val PART = "part-"
+
+    /** The day a recording started at [ms] would continue: the latest one from the same date. */
+    fun dayFor(ctx: Context, ms: Long): String? {
+        val zone = java.time.ZoneId.systemDefault()
+        fun date(t: Long) = java.time.Instant.ofEpochMilli(t).atZone(zone).toLocalDate()
+        return list(ctx).firstOrNull { id -> id.toLongOrNull()?.let { date(it) == date(ms) } == true && !isDemo(ctx, id) }
+    }
+
+    /** Makes the folder for a new recording: a new day, or one more part of today. Returns the day's id and the folder. */
+    fun newRecording(ctx: Context, startMs: Long): Pair<String, File> {
+        val id = dayFor(ctx, startMs)
+        val dir = if (id == null) dir(ctx, startMs.toString()) else File(dir(ctx, id), PART + startMs)
+        dir.mkdirs()
+        return (id ?: startMs.toString()) to dir
+    }
+
+    /** The day's recordings, first to last. */
+    fun parts(ctx: Context, id: String): List<File> {
+        val d = dir(ctx, id)
+        return listOf(d) + (d.listFiles { f -> f.isDirectory && f.name.startsWith(PART) }?.sortedBy { it.name.removePrefix(PART).toLongOrNull() ?: 0 } ?: emptyList())
+    }
+
+    /** True while this day is being recorded: its files are still growing. */
+    fun isRecording(id: String): Boolean = TrackingState.state.value.let { it.recording && it.sessionId == id }
 
     /** Newest first. */
     fun list(ctx: Context): List<String> =
@@ -57,27 +81,30 @@ object SessionStore {
         if (useCache) cache[id]?.let { return it }
         val e = edits(ctx, id)
         val s = loadUnedited(ctx, id).let { if (e.isEmpty()) it else Edits.apply(it, e) }
-        cache[id] = s
+        if (!isRecording(id)) cache[id] = s
         return s
     }
 
     /** The day as the analyzer sees it, without hand fixes. */
-    fun loadUnedited(ctx: Context, id: String): SessionSummary {
-        val dir = File(root(ctx), id)
+    fun loadUnedited(ctx: Context, id: String): SessionSummary =
+        SessionSummary.join(parts(ctx, id).map { loadPart(it) })
+            .let { if (it.startMs == 0L) it.copy(startMs = id.toLongOrNull() ?: 0L) else it }
+
+    /** One recording, analysed by itself. */
+    fun loadPart(dir: File): SessionSummary {
         fun <T> read(name: String, parse: (Sequence<String>) -> List<T>): List<T> =
             File(dir, name).takeIf { it.exists() }?.useLines { parse(it) } ?: emptyList()
-        val s = SkiAnalyzer.analyze(
+        return SkiAnalyzer.analyze(
             read(GPS, SessionCsv::parseGps),
             read(BARO, SessionCsv::parseBaro),
             read(JUMPS, SessionCsv::parseJumps),
             read(MOTION, SessionCsv::parseMotion),
-        ).let { if (it.startMs == 0L) it.copy(startMs = id.toLongOrNull() ?: 0L) else it }
-        return s
+        )
     }
 
     /** The day's motion slices, for shaping the map line. Empty for days recorded before 0.15. */
     fun motion(ctx: Context, id: String): List<MotionSample> =
-        File(dir(ctx, id), MOTION).takeIf { it.exists() }?.useLines { SessionCsv.parseMotion(it) } ?: emptyList()
+        parts(ctx, id).flatMap { p -> File(p, MOTION).takeIf { it.exists() }?.useLines { SessionCsv.parseMotion(it) } ?: emptyList() }
 
     // ---- demo days ---------------------------------------------------------------------
     private const val DEMO_MARK = "demo"
@@ -138,16 +165,16 @@ object SessionStore {
     fun title(startMs: Long): String =
         SimpleDateFormat("EEE MMM d, yyyy · h:mm a", Locale.getDefault()).format(Date(startMs))
 
-    /** The day's raw sensor log, if it was recorded with raw logging on. */
-    fun rawFile(ctx: Context, id: String): File? = File(dir(ctx, id), RAW).takeIf { it.exists() && it.length() > 0 }
+    /** The day's raw sensor logs, one per recording made with raw logging on. */
+    fun rawFiles(ctx: Context, id: String): List<File> = parts(ctx, id).map { File(it, RAW) }.filter { it.exists() && it.length() > 0 }
 
-    /** Shareable content:// Uri for the raw log, named by date. */
-    fun exportRaw(ctx: Context, id: String, startMs: Long): Uri? {
-        val src = rawFile(ctx, id) ?: return null
+    /** Shareable content:// Uris for the raw logs, named by when each recording started. */
+    fun exportRaw(ctx: Context, id: String): List<Uri> = rawFiles(ctx, id).map { src ->
+        val startMs = src.parentFile!!.name.removePrefix(PART).toLongOrNull() ?: 0L
         val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
         val f = File(dir, "ski-raw-" + SimpleDateFormat("yyyy-MM-dd-HHmm", Locale.US).format(Date(startMs)) + ".bin.gz")
         src.copyTo(f, overwrite = true)
-        return FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
     }
 
     /** Writes a GPX file to cache/exports and returns a shareable content:// Uri. */

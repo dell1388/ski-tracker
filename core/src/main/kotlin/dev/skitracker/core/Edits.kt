@@ -6,8 +6,11 @@ package dev.skitracker.core
  * analyzer's result; the raw recording is never changed.
  */
 sealed class Edit {
-    /** Keep only [startMs]..[endMs] (drop the drive home, the walk from the car…). */
-    data class Trim(val startMs: Long, val endMs: Long) : Edit()
+    /**
+     * Keep only [startMs]..[endMs] (drop the drive home, the walk from the car…). Says nothing about
+     * what was recorded after [madeMs], when the trim was made, so a day can go on after it (0 = not known).
+     */
+    data class Trim(val startMs: Long, val endMs: Long, val madeMs: Long = 0) : Edit()
     /** Split the leg that contains [tMs] into two at that moment. */
     data class Split(val tMs: Long) : Edit()
     /** Join the leg that contains [tMs] with the next one. */
@@ -19,7 +22,7 @@ sealed class Edit {
 object Edits {
     fun format(edits: List<Edit>): String = edits.joinToString("\n") {
         when (it) {
-            is Edit.Trim -> "trim ${it.startMs} ${it.endMs}"
+            is Edit.Trim -> "trim ${it.startMs} ${it.endMs}" + if (it.madeMs > 0) " ${it.madeMs}" else ""
             is Edit.Split -> "split ${it.tMs}"
             is Edit.Merge -> "merge ${it.tMs}"
             is Edit.Retype -> "type ${it.tMs} ${it.type.name}"
@@ -30,7 +33,7 @@ object Edits {
         val p = line.trim().split(Regex("\\s+"))
         runCatching {
             when (p[0]) {
-                "trim" -> Edit.Trim(p[1].toLong(), p[2].toLong())
+                "trim" -> Edit.Trim(p[1].toLong(), p[2].toLong(), p.getOrNull(3)?.toLong() ?: 0)
                 "split" -> Edit.Split(p[1].toLong())
                 "merge" -> Edit.Merge(p[1].toLong())
                 "type" -> Edit.Retype(p[1].toLong(), LegType.valueOf(p[2]))
@@ -53,9 +56,11 @@ object Edits {
         for (e in edits) {
             legs = when (e) {
                 is Edit.Trim -> {
-                    track = track.filter { it.tMs in e.startMs..e.endMs }
+                    val later = if (e.madeMs > 0) e.madeMs else Long.MAX_VALUE
+                    track = track.filter { it.tMs in e.startMs..e.endMs || it.tMs > later }
                     legs.mapNotNull { l ->
                         when {
+                            l.startMs > later -> l
                             l.endMs < e.startMs || l.startMs > e.endMs -> null
                             l.startMs >= e.startMs && l.endMs <= e.endMs -> l
                             else -> rebuild(l.type, maxOf(l.startMs, e.startMs), minOf(l.endMs, e.endMs), l.waitS)

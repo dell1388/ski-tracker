@@ -79,9 +79,9 @@ internal fun DayReplay(id: String, s: SessionSummary, trails: List<LegTrails?>?,
     if (s.track.size < 2) return
     val t0 = s.track.first().tMs
     val span = (s.track.last().tMs - t0).coerceAtLeast(1)
-    var frac by remember(s) { mutableStateOf(0f) }
-    var active by remember(s) { mutableStateOf(false) }
-    var playing by remember(s) { mutableStateOf(false) }
+    var frac by remember(id) { mutableStateOf(0f) }
+    var active by remember(id) { mutableStateOf(false) }
+    var playing by remember(id) { mutableStateOf(false) }
     var speed by remember { mutableStateOf(60) }
     val t = t0 + (frac * span).toLong()
     val p = if (active) pointAt(s, t) else null
@@ -167,7 +167,7 @@ internal fun FixScreen(id: String, units: Units, onDone: () -> Unit) {
                     Text("Trim the walk from the car, or the drive home", color = Palette.muted, fontSize = 13.sp)
                     RangeSlider(value = trim, onValueChange = { trim = it }, onValueChangeFinished = {
                         val a = t0 + (trim.start * span).toLong(); val b = t0 + (trim.endInclusive * span).toLong()
-                        if (a > s.startMs + 1000 || b < s.endMs - 1000) change(edits + Edit.Trim(a, b))
+                        if (a > s.startMs + 1000 || b < s.endMs - 1000) change(edits + Edit.Trim(a, b, System.currentTimeMillis()))
                     })
                 }
             }

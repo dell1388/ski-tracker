@@ -58,6 +58,9 @@ object ConditionsRepo {
     fun cached(ctx: Context, id: String): Conditions? =
         file(ctx, id).takeIf { it.exists() }?.let { Weather.read(it.readText()) }?.takeIf { it.weatherSource != null || it.snowSource != null }
 
+    /** True if the weather was saved before [ms]: the day went on after that. */
+    fun olderThan(ctx: Context, id: String, ms: Long): Boolean = file(ctx, id).lastModified() < ms
+
     private fun get(url: String): String {
         val c = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000; readTimeout = 30_000

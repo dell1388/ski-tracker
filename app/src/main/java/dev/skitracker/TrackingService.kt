@@ -28,6 +28,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import dev.skitracker.core.AirtimeDetector
+import dev.skitracker.core.Edits
+import dev.skitracker.core.Geo
 import dev.skitracker.core.GpsFix
 import dev.skitracker.core.Jump
 import dev.skitracker.core.LiftArea
@@ -38,6 +40,7 @@ import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
 import dev.skitracker.core.SafeCopy
 import dev.skitracker.core.SessionCsv
+import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.SkiAnalyzer
 import dev.skitracker.core.TeeStream
 import java.io.BufferedWriter
@@ -118,7 +121,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
 
         val startMs = System.currentTimeMillis()
         bootWallMs = startMs - SystemClock.elapsedRealtime()
-        val dir = SessionStore.newSessionDir(this, startMs)
+        // Recording again today adds to today, in its own files.
+        val (day, dir) = SessionStore.newRecording(this, startMs)
         gpsOut = writer(File(dir, SessionStore.GPS), SessionCsv.GPS_HEADER)
         baroOut = writer(File(dir, SessionStore.BARO), SessionCsv.BARO_HEADER)
         jumpsOut = writer(File(dir, SessionStore.JUMPS), SessionCsv.JUMPS_HEADER)
@@ -150,10 +154,12 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
 
         TrackingState.update {
             LiveState(
-                recording = true, sessionId = dir.name, startMs = startMs,
+                recording = true, sessionId = day, startMs = startMs,
                 hasBarometer = pressure != null, hasAccelerometer = accel != null, rawLogging = raw,
             )
         }
+        SessionStore.invalidate(day)
+        startStats(day, dir)
         handler.postDelayed(refresh, REFRESH_MS)
     }
 
@@ -167,6 +173,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         }
         recording = false
         handler.removeCallbacks(refresh)
+        stopStats()
         (getSystemService(Context.SENSOR_SERVICE) as SensorManager).unregisterListener(this)
         (getSystemService(Context.LOCATION_SERVICE) as LocationManager).removeUpdates(this)
         airtime.flush()?.let(::addJump)
@@ -177,8 +184,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         runCatching { rawCopy?.awaitEnd(2_000) }
         gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null; rawCopy = null
 
-        val summary = SkiAnalyzer.analyze(gps, baro, jumps, motion)
-        TrackingState.update { it.copy(recording = false, summary = summary) }
+        TrackingState.state.value.sessionId?.let(SessionStore::invalidate)
+        TrackingState.update { it.copy(recording = false) }
 
         player?.release()
         player = null
@@ -237,6 +244,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             it.copy(
                 gpsFixes = gps.size, lastAccuracyM = fix.accuracyM, currentSpeedMps = maxOf(fix.speedMps, 0.0),
                 liveState = live.state,
+                currentAltM = baro.lastOrNull()?.let { b -> Geo.pressureToAltM(b.hPa) + altOffsetM } ?: it.currentAltM,
             )
         }
     }
@@ -348,14 +356,80 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             rawSafe { it.flush() }
             // Nearly full phone: the raw log gives way, so the recording itself can go on.
             if (rawOut != null && filesDir.usableSpace < RAW_MIN_FREE) endRaw()
-            val s = SkiAnalyzer.analyze(gps, baro, jumps, motion)
-            val alt = s.track.lastOrNull()?.altM ?: Double.NaN
-            TrackingState.update { it.copy(summary = s, currentAltM = alt, rawCopy = rawCopy?.active == true) }
+            TrackingState.update { it.copy(rawCopy = rawCopy?.active == true) }
             val u = Units.fromPrefs(this@TrackingService)
-            val text = "${LiveLabels.of(live.state)} · ${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
+            val s = TrackingState.state.value.summary
+            val text = LiveLabels.of(live.state) +
+                if (s == null) "" else " · ${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text))
             handler.postDelayed(this, REFRESH_MS)
         }
+    }
+
+    // ---- today's stats -------------------------------------------------------------------
+
+    private var statsThread: HandlerThread? = null
+    @Volatile private var statsBusy = false
+    /** How long the last round took: late in the day it is the whole day's data every time. */
+    @Volatile private var statsCostMs = 0L
+    private var lastStatsMs = 0L
+    /** GPS-anchored altitude minus plain barometer altitude, to keep "now" live between rounds. */
+    @Volatile private var altOffsetM = Double.NaN
+
+    private val stats = object : Runnable {
+        override fun run() {
+            if (!recording) return
+            val now = SystemClock.elapsedRealtime()
+            // Every 30 s. With nobody looking, never more than about 3 % of the time, to save battery.
+            if (TrackingState.watched || now - lastStatsMs >= statsCostMs * 30) updateStats()
+            handler.postDelayed(this, STATS_MS)
+        }
+    }
+
+    private var day: String = ""
+    private var part: File? = null
+    /** Today's earlier recordings, each analysed by itself. Only used on the stats thread. */
+    private var earlier: List<SessionSummary>? = null
+
+    private fun startStats(day: String, part: File) {
+        this.day = day
+        this.part = part
+        earlier = null
+        statsThread = HandlerThread("ski-stats", android.os.Process.THREAD_PRIORITY_BACKGROUND).also { it.start() }
+        TrackingState.onWatch = { handler.post { if (recording) updateStats() } }
+        handler.post(stats)
+    }
+
+    private fun stopStats() {
+        TrackingState.onWatch = null
+        handler.removeCallbacks(stats)
+        statsThread?.quitSafely()
+        statsThread = null
+    }
+
+    /** Works out the whole day so far on its own thread, from a copy, so the recording never waits. */
+    private fun updateStats() {
+        if (statsBusy) return
+        statsBusy = true
+        lastStatsMs = SystemClock.elapsedRealtime()
+        val g = ArrayList(gps); val b = ArrayList(baro); val j = ArrayList(jumps); val m = ArrayList(motion)
+        val posted = statsThread?.looper?.let { Handler(it) }?.post {
+            val t0 = SystemClock.elapsedRealtime()
+            try {
+                val before = earlier ?: SessionStore.parts(this, day).filter { it != part }.map(SessionStore::loadPart).also { earlier = it }
+                val own = SkiAnalyzer.analyze(g, b, j, m)
+                val s = SessionSummary.join(before + own).let { d -> SessionStore.edits(this, day).let { e -> if (e.isEmpty()) d else Edits.apply(d, e) } }
+                val last = own.track.lastOrNull()
+                if (last != null && b.isNotEmpty()) altOffsetM = last.altM - Geo.pressureToAltM(b.last().hPa)
+                if (recording) TrackingState.update { it.copy(summary = s, currentAltM = if (b.isEmpty()) last?.altM ?: Double.NaN else it.currentAltM) }
+            } catch (e: Exception) {
+                android.util.Log.w("Frostbyte", "Stats round failed", e) // the recording goes on; the next round tries again
+            } finally {
+                statsCostMs = SystemClock.elapsedRealtime() - t0
+                statsBusy = false
+            }
+        }
+        if (posted != true) statsBusy = false
     }
 
     private fun notification(text: String): Notification {
@@ -391,6 +465,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
+        private const val STATS_MS = 30_000L
         private const val RAW_MIN_FREE = 250L * 1024 * 1024
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L

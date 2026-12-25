@@ -18,7 +18,7 @@ data class Span(val activity: Activity, val startMs: Long, val endMs: Long) {
 /**
  * The whole day as back-to-back spans: runs, lifts and climbs from the analyzer, the queue
  * before each lift, and the rest split by movement into walking, standing and breaks
- * (standing still for [BREAK_S] or more).
+ * (standing still for [BREAK_S] or more). Time between two recordings of a day is left out.
  */
 object Timeline {
     const val WALK_MPS = 0.6
@@ -42,11 +42,24 @@ object Timeline {
         val out = ArrayList<Span>()
         var cursor = tr.first().tMs
         for (f in fixed) {
-            if (f.startMs > cursor) out += gap(tr, cursor, f.startMs)
+            if (f.startMs > cursor) out += recorded(s, cursor, f.startMs)
             val a = maxOf(f.startMs, cursor)
             if (f.endMs > a) { out += f.copy(startMs = a); cursor = f.endMs }
         }
-        if (tr.last().tMs > cursor) out += gap(tr, cursor, tr.last().tMs)
+        if (tr.last().tMs > cursor) out += recorded(s, cursor, tr.last().tMs)
+        return out
+    }
+
+    /** [gap] for the parts of [a]..[b] that were recorded. */
+    private fun recorded(s: SessionSummary, a: Long, b: Long): List<Span> {
+        val out = ArrayList<Span>()
+        var from = a
+        for (p in s.pauses) {
+            if (p.last <= from || p.first >= b) continue
+            if (p.first > from) out += gap(s.track, from, p.first)
+            from = minOf(p.last, b)
+        }
+        if (b > from) out += gap(s.track, from, b)
         return out
     }
 

@@ -60,6 +60,8 @@ data class SessionSummary(
     /** Turns anywhere in the day (see TurnDetector); empty for days recorded without motion data. */
     val turns: List<Turn> = emptyList(),
     val force: ForceTrace = ForceTrace.EMPTY,
+    /** Times between recordings of the same day, first to last ms. Nothing is known about them, so they count as nothing. */
+    val pauses: List<LongRange> = emptyList(),
 ) {
     /** Turn and g-force data exists for this day. */
     val hasMotion: Boolean get() = !force.isEmpty
@@ -79,7 +81,12 @@ data class SessionSummary(
     /** Time queueing for lifts. */
     val liftWaitS: Double get() = lifts.sumOf { it.waitS }
     /** First leg start to last leg end: the skiing day without time in the car or lodge before/after. */
-    val activeS: Double get() = if (legs.isEmpty()) 0.0 else (legs.last().endMs - legs.first().startMs) / 1000.0
+    val activeS: Double get() {
+        if (legs.isEmpty()) return 0.0
+        val a = legs.first().startMs
+        val b = legs.last().endMs
+        return (b - a - pauses.sumOf { (minOf(it.last, b) - maxOf(it.first, a)).coerceAtLeast(0) }) / 1000.0
+    }
     /** Everything else inside the active day: standing at the top, breaks, lunch. */
     val otherS: Double get() = (activeS - runTimeS - liftTimeS - liftWaitS).coerceAtLeast(0.0)
     /** Share of the active day spent actually skiing. */
@@ -95,5 +102,30 @@ data class SessionSummary(
     companion object {
         fun empty(startMs: Long = 0L) =
             SessionSummary(startMs, startMs, emptyList(), emptyList(), AltitudeSource.GPS)
+
+        /**
+         * One day out of several recordings. Each was analysed by itself, so nothing (run, lift,
+         * distance, turn, queue) can reach across the time between them.
+         */
+        fun join(parts: List<SessionSummary>): SessionSummary {
+            val p = parts.filter { it.track.isNotEmpty() }.sortedBy { it.startMs }
+            if (p.isEmpty()) return parts.firstOrNull() ?: empty()
+            if (p.size == 1) return p[0]
+            // Only a phone clock set back mid-day can make recordings overlap.
+            val tidy = p.zipWithNext().all { (a, b) -> a.endMs < b.startMs }
+            val force = ArrayList<Triple<Long, Float, Float>>()
+            for (s in p) for (i in 0 until s.force.size) force += Triple(s.force.tMs[i], s.force.loadG[i], s.force.peakG[i])
+            if (!tidy) force.sortBy { it.first }
+            return SessionSummary(
+                startMs = p.first().startMs,
+                endMs = p.maxOf { it.endMs },
+                legs = p.flatMap { it.legs }.let { l -> if (tidy) l else l.sortedBy { it.startMs } },
+                track = p.flatMap { it.track }.let { t -> if (tidy) t else t.sortedBy { it.tMs } },
+                altitudeSource = if (p.any { it.altitudeSource == AltitudeSource.BAROMETER }) AltitudeSource.BAROMETER else AltitudeSource.GPS,
+                turns = p.flatMap { it.turns }.let { t -> if (tidy) t else t.sortedBy { it.startMs } },
+                force = ForceTrace(LongArray(force.size) { force[it].first }, FloatArray(force.size) { force[it].second }, FloatArray(force.size) { force[it].third }),
+                pauses = p.zipWithNext().mapNotNull { (a, b) -> if (b.startMs > a.endMs) a.endMs..b.startMs else null },
+            )
+        }
     }
 }

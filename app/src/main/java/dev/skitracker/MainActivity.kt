@@ -64,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.skitracker.core.Cue
 import dev.skitracker.core.SessionSummary
@@ -167,6 +168,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     val lastDay by produceState<Pair<String, SessionSummary>?>(null, version) {
         value = withContext(Dispatchers.IO) { SessionStore.list(ctx).firstOrNull()?.let { it to SessionStore.load(ctx, it) } }
     }
+    val today by produceState(false, version) { value = withContext(Dispatchers.IO) { SessionStore.dayFor(ctx, System.currentTimeMillis()) != null } }
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res[Manifest.permission.ACCESS_FINE_LOCATION] == true) TrackingService.start(ctx)
     }
@@ -197,7 +199,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
             ) {
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Text("START", fontSize = 28.sp, fontWeight = FontWeight.Black, color = Color(0xFF00283A))
-                    Text("ski day", fontSize = 14.sp, color = Color(0xFF00283A))
+                    Text(if (today) "adds to today" else "ski day", fontSize = 14.sp, color = Color(0xFF00283A))
                 }
             }
         }
@@ -236,15 +238,41 @@ private fun LiveScreen(live: LiveState, units: Units) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     var confirmStop by remember { mutableStateOf(false) }
-    val s = live.summary
-    val stateColor = Palette.state(live.liveState)
+    val id = live.sessionId ?: return
+    // Stats are kept fresh while this page is on screen, and brought up to date as it opens.
+    LifecycleResumeEffect(id) {
+        TrackingState.watch(true)
+        onPauseOrDispose { TrackingState.watch(false) }
+    }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    // Everything a finished day shows, for today so far.
+    DetailScreen(id, units, onBack = {}, onDeleted = {}, live = live.summary ?: remember(id) { SessionSummary.empty(live.startMs) }, liveHeader = {
+        LiveHeader(live, units, now, onStop = { confirmStop = true })
+    })
+
+    if (confirmStop) {
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop recording?") },
+            text = { Text("The day is saved. Start again today and it goes on as the same day.") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; TrackingService.stop(ctx) }) { Text("Stop") } },
+            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Keep recording") } },
+        )
+    }
+}
+
+@Composable
+private fun LiveHeader(live: LiveState, units: Units, now: Long, onStop: () -> Unit) {
+    val ctx = LocalContext.current
+    val stateColor = Palette.state(live.liveState)
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).padding(end = 0.dp)) {
-                androidx.compose.foundation.Canvas(Modifier.size(10.dp)) { drawCircle(Palette.danger) }
-            }
-            Text("  Recording · ${Units.duration((now - live.startMs) / 1000.0)}", color = Palette.muted, fontWeight = FontWeight.SemiBold)
+            androidx.compose.foundation.Canvas(Modifier.size(10.dp)) { drawCircle(Palette.danger) }
+            val since = live.summary?.startMs?.takeIf { it > 0 && it < live.startMs - 60_000 }
+            Text(
+                "  Recording · ${Units.duration((now - live.startMs) / 1000.0)}" + (since?.let { " · today since ${SessionStore.clock(it)}" } ?: ""),
+                color = Palette.muted, fontWeight = FontWeight.SemiBold,
+            )
         }
         Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = stateColor.copy(alpha = 0.22f))) {
             Column(Modifier.padding(16.dp)) {
@@ -253,19 +281,6 @@ private fun LiveScreen(live: LiveState, units: Units) {
                 Text(units.speed(live.currentSpeedMps) + " · " + units.alt(live.currentAltM), fontSize = 18.sp)
             }
         }
-        StatGrid(
-            listOf(
-                "Runs" to "${s?.runCount ?: 0}",
-                "Vertical" to units.alt(s?.totalVerticalM ?: 0.0),
-                "Top speed" to units.speed(s?.topSpeedMps ?: 0.0),
-                "Distance" to units.dist(s?.runDistanceM ?: 0.0),
-                "Lifts" to "${s?.liftCount ?: 0}",
-                "Jumps" to "${s?.jumpCount ?: 0}",
-            ) + if (s != null && s.turns.isNotEmpty()) {
-                val st = remember(s) { TurnStats.ofDay(s) }
-                listOf("Turns" to "${st.count}", "Strongest turn" to gText(st.strongestG))
-            } else emptyList(),
-        )
         val gpsText = if (live.gpsFixes == 0) "Waiting for GPS…" else "GPS ±${live.lastAccuracyM.toInt()} m"
         Text(
             listOfNotNull(
@@ -278,20 +293,11 @@ private fun LiveScreen(live: LiveState, units: Units) {
             color = Palette.muted, fontSize = 13.sp,
         )
         Button(
-            onClick = { confirmStop = true },
+            onClick = onStop,
             modifier = Modifier.fillMaxWidth().height(56.dp),
             colors = ButtonDefaults.buttonColors(containerColor = Palette.danger),
         ) { Text("Stop", fontSize = 18.sp) }
-    }
-
-    if (confirmStop) {
-        AlertDialog(
-            onDismissRequest = { confirmStop = false },
-            title = { Text("End the ski day?") },
-            text = { Text("Recording stops and the day is saved.") },
-            confirmButton = { TextButton(onClick = { confirmStop = false; TrackingService.stop(ctx) }) { Text("End day") } },
-            dismissButton = { TextButton(onClick = { confirmStop = false }) { Text("Keep recording") } },
-        )
+        Text("Today · updates every 30 seconds", fontWeight = FontWeight.SemiBold)
     }
 }
 
