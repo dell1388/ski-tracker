@@ -8,20 +8,14 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -29,7 +23,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -41,14 +34,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
-import dev.skitracker.core.Edit
-import dev.skitracker.core.Edits
 import dev.skitracker.core.LegTrails
 import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -114,92 +103,6 @@ internal fun DayReplay(id: String, s: SessionSummary, trails: List<LegTrails?>?,
                     }) { Text(if (playing) "Pause" else "Play") }
                     for (x in listOf(60, 300, 900)) {
                         FilterChip(selected = speed == x, onClick = { speed = x }, label = { Text("${x}×") })
-                    }
-                }
-            }
-        }
-    }
-}
-
-// ---- fix-up editor ------------------------------------------------------------------------
-
-/**
- * Fix how the day was split: trim the start or end, split a leg, merge it with the next,
- * or make it a run or a lift. Saved as hand edits; the recording itself is never changed.
- */
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-internal fun FixScreen(id: String, units: Units, onDone: () -> Unit) {
-    val ctx = LocalContext.current
-    val raw by produceState<SessionSummary?>(null, id) { value = withContext(Dispatchers.IO) { SessionStore.loadUnedited(ctx, id) } }
-    var edits by remember(id) { mutableStateOf(SessionStore.edits(ctx, id)) }
-    var splitAt by remember(id) { mutableStateOf<Pair<Int, Float>?>(null) } // leg index, fraction
-    val base = raw ?: run { Text("Loading…", color = Color.Gray); return }
-    val s = remember(base, edits) { Edits.apply(base, edits) }
-    fun change(e: List<Edit>) { edits = e; splitAt = null; SessionStore.saveEdits(ctx, id, e) }
-
-    val t0 = base.track.firstOrNull()?.tMs ?: 0L
-    val span = ((base.track.lastOrNull()?.tMs ?: 0L) - t0).coerceAtLeast(1).toFloat()
-    var trim by remember(s) {
-        mutableStateOf(((s.startMs - t0) / span).coerceIn(0f, 1f)..((s.endMs - t0) / span).coerceIn(0f, 1f))
-    }
-
-    LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-        item {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onDone) { Text("← Done") }
-                Text("Fix up the day", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                if (edits.isNotEmpty()) {
-                    TextButton(onClick = { change(edits.dropLast(1)) }) { Text("Undo") }
-                    TextButton(onClick = { change(emptyList()) }) { Text("Reset") }
-                }
-            }
-            Text(
-                "${s.runCount} runs, ${s.liftCount} lifts · ${edits.size} fix${if (edits.size == 1) "" else "es"} · the recording itself is kept as it was",
-                color = Palette.muted, fontSize = 13.sp,
-            )
-        }
-        item { AltitudeProfile(s, units, rememberChartZoom(s.startMs)) }
-        item {
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("Keep from ${SessionStore.clock(t0 + (trim.start * span).toLong())} to ${SessionStore.clock(t0 + (trim.endInclusive * span).toLong())}", fontWeight = FontWeight.SemiBold)
-                    Text("Trim the walk from the car, or the drive home", color = Palette.muted, fontSize = 13.sp)
-                    RangeSlider(value = trim, onValueChange = { trim = it }, onValueChangeFinished = {
-                        val a = t0 + (trim.start * span).toLong(); val b = t0 + (trim.endInclusive * span).toLong()
-                        if (a > s.startMs + 1000 || b < s.endMs - 1000) change(edits + Edit.Trim(a, b, System.currentTimeMillis()))
-                    })
-                }
-            }
-        }
-        var run = 0
-        val rows = s.legs.map { if (it.type == LegType.RUN) ++run else 0 }
-        itemsIndexed(s.legs) { i, leg ->
-            Card(Modifier.fillMaxWidth()) {
-                Column(Modifier.padding(12.dp)) {
-                    val what = when (leg.type) { LegType.RUN -> "Run ${rows[i]}"; LegType.LIFT -> "Lift"; LegType.CLIMB -> "Climb" }
-                    Text("$what · ${SessionStore.clock(leg.startMs)}–${SessionStore.clock(leg.endMs)}", fontWeight = FontWeight.SemiBold,
-                        color = if (leg.type == LegType.RUN) Palette.run else Palette.lift)
-                    Text("${units.alt(leg.verticalM)} ${if (leg.type == LegType.RUN) "down" else "up"} · ${Units.duration(leg.durationS)} · top ${units.speed(leg.maxSpeedMps)}",
-                        color = Palette.muted, fontSize = 13.sp)
-                    val sp = splitAt
-                    if (sp != null && sp.first == i) {
-                        val at = leg.startMs + ((leg.endMs - leg.startMs) * sp.second).toLong()
-                        val q = pointAt(s, at)
-                        Text("Split at ${SessionStore.clock(at)}" + (q?.let { " · ${units.alt(it.altM)} · ${units.speed(it.speedMps)}" } ?: ""), fontSize = 14.sp)
-                        Slider(value = sp.second, onValueChange = { splitAt = i to it }, valueRange = 0.02f..0.98f)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { change(edits + Edit.Split(at)) }) { Text("Split here") }
-                            TextButton(onClick = { splitAt = null }) { Text("Cancel") }
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            OutlinedButton(onClick = { splitAt = i to 0.5f }) { Text("Split") }
-                            if (i + 1 < s.legs.size) OutlinedButton(onClick = { change(edits + Edit.Merge(Edits.at(leg))) }) { Text("Merge ↓") }
-                            OutlinedButton(onClick = {
-                                change(edits + Edit.Retype(Edits.at(leg), if (leg.type == LegType.RUN) LegType.LIFT else LegType.RUN))
-                            }) { Text(if (leg.type == LegType.RUN) "Make lift" else "Make run") }
-                        }
                     }
                 }
             }

@@ -224,10 +224,11 @@ private fun downhillLines(ctx: Context, id: String?, s: SessionSummary): Map<Leg
 /**
  * The day's track on a topo map: runs blue and numbered, lifts amber dashed. Pinch with two
  * fingers to zoom and pan (one finger still scrolls the page), double-tap to fit again.
- * [highlight] picks out one leg and fits the map to it; [marker] draws a dot (replay).
+ * [highlight] picks out one leg and fits the map to it; [focus] fits it to a stretch of time;
+ * [marker] draws a dot (replay).
  */
 @Composable
-fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, marker: TrackPoint? = null, title: String = "Map") {
+fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, marker: TrackPoint? = null, title: String = "Map", focus: LongRange? = null) {
     val ctx = LocalContext.current
     val tilesOn = remember { Settings.mapTiles(ctx) }
     val slopeOn = remember { Settings.slopeShading(ctx) }
@@ -244,18 +245,18 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
             ?: withContext(Dispatchers.Default) { downhillLines(ctx, id, s) }.also { lineCache.put(key, s to it) }
     }
     val runs = remember(s) { s.legs.filter { it.type == LegType.RUN } }
-    val fitPts = remember(pts, highlight) {
-        highlight?.let { h -> pts.filter { it.tMs in h.startMs..h.endMs }.takeIf { it.size >= 2 } } ?: pts
+    val fitPts = remember(pts, highlight, focus) {
+        focus?.let { f -> dev.skitracker.core.Insights.thin(s.track.filter { it.tMs in f }, 1000) { it.lat }.takeIf { it.size >= 2 } } ?: highlight?.let { h -> pts.filter { it.tMs in h.startMs..h.endMs }.takeIf { it.size >= 2 } } ?: pts
     }
     // By day, not by summary: today's grows every half minute and shouldn't jump back.
-    var zoomDelta by remember(id ?: s, highlight) { mutableStateOf(0.0) }
-    var center by remember(id ?: s, highlight) { mutableStateOf<Pair<Double, Double>?>(null) } // lat, lon
+    var zoomDelta by remember(id ?: s, highlight, focus) { mutableStateOf(0.0) }
+    var center by remember(id ?: s, highlight, focus) { mutableStateOf<Pair<Double, Double>?>(null) } // lat, lon
     val view = remember { FloatArray(3) } // last fit zoom, width, height
 
     ChartCard(title, "${runs.size} runs") {
         Canvas(
             Modifier.fillMaxWidth().aspectRatio(1.1f).clipToBounds()
-                .pointerInput(s, highlight) {
+                .pointerInput(s, highlight, focus) {
                     awaitEachGesture {
                         awaitFirstDown(requireUnconsumed = false)
                         do {
@@ -278,7 +279,7 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
                         } while (ev.changes.any { it.pressed })
                     }
                 }
-                .pointerInput(s, highlight) { detectTapGestures(onDoubleTap = { zoomDelta = 0.0; center = null }) },
+                .pointerInput(s, highlight, focus) { detectTapGestures(onDoubleTap = { zoomDelta = 0.0; center = null }) },
         ) {
             tileVersion // redraw when tiles arrive
             val w = size.width.toDouble(); val h = size.height.toDouble()

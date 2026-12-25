@@ -48,7 +48,7 @@ private sealed interface TrailState {
 
 @Composable
 internal fun DetailScreen(
-    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null,
+    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null, onEdit: () -> Unit = {},
     /** Today's stats so far, for the recording page; [liveHeader] then takes the place of the title. */
     live: SessionSummary? = null, liveHeader: (@Composable () -> Unit)? = null,
 ) {
@@ -58,14 +58,7 @@ internal fun DetailScreen(
     var trailState by remember(id) { mutableStateOf<TrailState>(TrailState.Loading) }
     var attempt by remember(id) { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var fixing by remember(id) { mutableStateOf(false) }
     var sharing by remember(id) { mutableStateOf(false) }
-
-    if (fixing) {
-        BackHandler { fixing = false; attempt++ }
-        FixScreen(id, units, onDone = { fixing = false; attempt++ })
-        return
-    }
 
     LaunchedEffect(id, attempt, live) {
         val d = withContext(Dispatchers.IO) { if (live != null) PisteRepo.day(ctx, id, live) else PisteRepo.day(ctx, id) }
@@ -148,6 +141,13 @@ internal fun DetailScreen(
             )
         }
         item { AltitudeProfile(s, units, graphs) }
+        // Not while the files are still being written.
+        if (s.track.size >= 2) item {
+            if (growing) Text("Stop recording to edit segments. Starting again adds to the same day.", color = Palette.muted, fontSize = 13.sp)
+            else OutlinedButton(onClick = onEdit, modifier = Modifier.fillMaxWidth()) {
+                Text(if (SessionStore.edits(ctx, id).isEmpty()) "Edit segments" else "Edit segments (edited)")
+            }
+        }
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
@@ -220,12 +220,6 @@ internal fun DetailScreen(
                 }) { Text("Export GPX") }
                 OutlinedButton(onClick = { sharing = true }) { Text("Share") }
                 if (!growing) OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
-            }
-        }
-        // Not while the files are still being written.
-        if (!growing) item {
-            OutlinedButton(onClick = { fixing = true }) {
-                Text(if (SessionStore.edits(ctx, id).isEmpty()) "Fix up runs and lifts" else "Fix up runs and lifts (edited)")
             }
         }
         val raw = if (growing) emptyList() else SessionStore.rawFiles(ctx, id)

@@ -60,7 +60,7 @@ object SkiAnalyzer {
         val legs = withWaits(segment(track, cfg).mapNotNull { (a, b) -> buildLeg(track, a, b, jumps, cfg) }, cfg)
         return SessionSummary(
             fixes.first().tMs, fixes.last().tMs, legs, track, source,
-            TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion),
+            TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion), airs = jumps,
         )
     }
 

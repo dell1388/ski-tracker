@@ -19,6 +19,7 @@ data class Span(val activity: Activity, val startMs: Long, val endMs: Long) {
  * The whole day as back-to-back spans: runs, lifts and climbs from the analyzer, the queue
  * before each lift, and the rest split by movement into walking, standing and breaks
  * (standing still for [BREAK_S] or more). Time between two recordings of a day is left out.
+ * Once segments were set by hand, the day's own list ([SessionSummary.spans]) is the answer.
  */
 object Timeline {
     const val WALK_MPS = 0.6
@@ -26,6 +27,7 @@ object Timeline {
     const val BREAK_S = 10 * 60.0
 
     fun of(s: SessionSummary): List<Span> {
+        s.spans?.let { return it }
         val tr = s.track
         if (tr.size < 2) return emptyList()
         val fixed = ArrayList<Span>()

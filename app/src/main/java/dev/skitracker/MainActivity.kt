@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -108,6 +109,9 @@ private fun App() {
     var tab by remember { mutableStateOf(Tab.RECORD) }
     var openId by remember { mutableStateOf<String?>(null) }
     var openRunNo by remember { mutableStateOf<Int?>(null) }
+    var editId by remember { mutableStateOf<String?>(null) }
+    // Where you were on the day's screen, for coming back from the editor.
+    val screens = rememberSaveableStateHolder()
     // Season run list choices survive opening a day from it.
     val seasonRuns = remember { SeasonRunsState() }
     var listVersion by remember { mutableIntStateOf(0) }
@@ -117,7 +121,13 @@ private fun App() {
     // Refresh lists when a recording ends, a sync restores days, or demo days change.
     LaunchedEffect(live.recording, cloud.lastSyncMs, dataVersion) { if (!live.recording) listVersion++ }
 
-    Scaffold(
+    editId?.let { id ->
+        // The whole screen, without the tabs.
+        EditScreen(id, units, onDone = { editId = null; openRunNo = null; listVersion++ })
+        return
+    }
+
+    screens.SaveableStateProvider("main") { Scaffold(
         containerColor = Palette.bg,
         bottomBar = {
             NavigationBar(containerColor = Palette.panel) {
@@ -147,7 +157,7 @@ private fun App() {
             when {
                 id != null -> {
                     BackHandler { openId = null }
-                    DetailScreen(id, units, onBack = { openId = null; openRunNo = null }, onDeleted = { openId = null; openRunNo = null; listVersion++ }, initialRun = openRunNo)
+                    DetailScreen(id, units, onBack = { openId = null; openRunNo = null }, onDeleted = { openId = null; openRunNo = null; listVersion++ }, initialRun = openRunNo, onEdit = { editId = id })
                 }
                 tab == Tab.RECORD -> if (live.recording) LiveScreen(live, units) else RecordTab(units, listVersion, onOpen = { openId = it })
                 tab == Tab.DAYS -> Column { DaysTab(units, listVersion, onOpen = { openId = it }) }
@@ -155,7 +165,7 @@ private fun App() {
                 tab == Tab.SETTINGS -> SettingsTab(units, onUnits = { units = it })
             }
         }
-    }
+    } }
 }
 
 // ---- record ------------------------------------------------------------------------------

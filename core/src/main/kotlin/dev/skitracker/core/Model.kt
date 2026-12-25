@@ -62,6 +62,10 @@ data class SessionSummary(
     val force: ForceTrace = ForceTrace.EMPTY,
     /** Times between recordings of the same day, first to last ms. Nothing is known about them, so they count as nothing. */
     val pauses: List<LongRange> = emptyList(),
+    /** Every jump the sensors saw, also outside runs, so a stretch made a run by hand gets its jumps. */
+    val airs: List<Jump> = emptyList(),
+    /** The day's segments once some were set by hand (see [Edits]); null = worked out by [Timeline]. */
+    val spans: List<Span>? = null,
 ) {
     /** Turn and g-force data exists for this day. */
     val hasMotion: Boolean get() = !force.isEmpty
@@ -125,6 +129,7 @@ data class SessionSummary(
                 turns = p.flatMap { it.turns }.let { t -> if (tidy) t else t.sortedBy { it.startMs } },
                 force = ForceTrace(LongArray(force.size) { force[it].first }, FloatArray(force.size) { force[it].second }, FloatArray(force.size) { force[it].third }),
                 pauses = p.zipWithNext().mapNotNull { (a, b) -> if (b.startMs > a.endMs) a.endMs..b.startMs else null },
+                airs = p.flatMap { it.airs },
             )
         }
     }

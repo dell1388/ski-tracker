@@ -72,7 +72,12 @@ object SessionStore {
 
     fun saveEdits(ctx: Context, id: String, edits: List<Edit>) {
         val f = File(dir(ctx, id), EDITS)
-        if (edits.isEmpty()) f.delete() else f.writeText(Edits.format(edits))
+        if (edits.isEmpty()) f.delete() else {
+            // Never half a file: the old fixes stay until the new ones are written.
+            val tmp = File(f.path + ".tmp")
+            tmp.writeText(Edits.format(edits))
+            if (!tmp.renameTo(f)) { f.writeText(tmp.readText()); tmp.delete() }
+        }
         cache.remove(id)
     }
 
