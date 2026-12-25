@@ -77,6 +77,6 @@ say "remove"
 app; tap Resorts; tap Remove 1; sleep 3; look removed; sh_ "ls $N/resorts; du -sk $N"; ok "$(grep -c 'Ready without signal' ui.xml)" 1 "the other one stays whole"
 fi
 if [ $SC = names ]; then adb install new.apk >/dev/null; grant
-for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Resorts; search $q; done
+for q in Stowe Okemo Sunday%sRiver Mount%sSnow Camelback; do app; tap Choose; search $q; done; fi
 kill $FEED
 say "crashes"; adb logcat -d -b crash | grep -A12 $P | head -60
