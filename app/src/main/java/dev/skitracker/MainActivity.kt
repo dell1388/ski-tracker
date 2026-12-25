@@ -79,6 +79,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         BuildInfo.VERSION = runCatching { packageManager.getPackageInfo(packageName, 0).versionName }.getOrNull() ?: "?"
         Cloud.refresh(this)
+        applicationContext.let { Thread({ RawCopy.rescan(it) }, "raw-rescan").start() }
         handleSignIn(intent)
         setContent { SkiTheme { App() } }
     }
@@ -270,7 +271,7 @@ private fun LiveScreen(live: LiveState, units: Units) {
             listOfNotNull(
                 gpsText,
                 if (live.hasBarometer) "barometer" else "no barometer",
-                if (live.rawLogging) "raw log on" else null,
+                if (live.rawCopy) "raw log on, copy in Downloads" else if (live.rawLogging) "raw log on" else null,
                 "sound: " + Settings.audio(ctx).name.lowercase(),
             ).joinToString(" · "),
             color = Palette.muted, fontSize = 13.sp,
@@ -362,7 +363,11 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Raw sensor log")
-                    Text("Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day.", color = Palette.muted, fontSize = 12.sp)
+                    Text(
+                        "Full-rate accelerometer, gyro, barometer, GPS. About 20–40 MB a day." +
+                            if (RawCopy.supported) " A second copy goes to Download/Frostbyte as you ski. It stays if you delete the day or the app." else "",
+                        color = Palette.muted, fontSize = 12.sp,
+                    )
                 }
                 Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
             }

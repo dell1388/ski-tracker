@@ -35,8 +35,10 @@ import dev.skitracker.core.MotionProcessor
 import dev.skitracker.core.MotionSample
 import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
+import dev.skitracker.core.SafeCopy
 import dev.skitracker.core.SessionCsv
 import dev.skitracker.core.SkiAnalyzer
+import dev.skitracker.core.TeeStream
 import java.io.BufferedWriter
 import java.io.File
 import java.io.FileOutputStream
@@ -70,6 +72,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private var motionOut: BufferedWriter? = null
     /** Optional full-rate raw sensor log (Settings → raw log). Off by default. */
     private var rawOut: RawLog.Writer? = null
+    /** The raw log's second copy in Download/Frostbyte. */
+    private var rawCopy: SafeCopy? = null
 
     private var baroSum = 0.0
     private var baroCount = 0
@@ -122,7 +126,11 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         saver = Settings.batterySaver(this)
         gpsSlow = false
         val raw = Settings.rawLog(this)
-        rawOut = if (raw) RawLog.Writer(FileOutputStream(File(dir, SessionStore.RAW))) else null
+        if (raw) {
+            val own = FileOutputStream(File(dir, SessionStore.RAW))
+            rawCopy = runCatching { RawCopy.start(this, startMs) }.getOrNull()
+            rawOut = RawLog.Writer(rawCopy?.let { TeeStream(own, it) } ?: own)
+        }
 
         val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
         val pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
@@ -164,7 +172,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         flushBaroBucket()
         listOf(gpsOut, baroOut, jumpsOut, motionOut).forEach { runCatching { it?.close() } }
         runCatching { rawOut?.close() }
-        gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null
+        // The copy finishes on its own thread; give it a moment before Android may end the app.
+        runCatching { rawCopy?.awaitEnd(2_000) }
+        gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null; rawCopy = null
 
         val summary = SkiAnalyzer.analyze(gps, baro, jumps, motion)
         TrackingState.update { it.copy(recording = false, summary = summary) }
@@ -288,10 +298,16 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         try {
             block(w)
         } catch (e: java.io.IOException) {
-            runCatching { w.close() }
-            rawOut = null
-            TrackingState.update { it.copy(rawLogging = false) }
+            endRaw()
         }
+    }
+
+    private fun endRaw() {
+        runCatching { rawOut?.close() }
+        runCatching { rawCopy?.close() }
+        rawOut = null
+        rawCopy = null
+        TrackingState.update { it.copy(rawLogging = false, rawCopy = false) }
     }
 
     private fun addJump(j: Jump) {
@@ -305,10 +321,12 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         override fun run() {
             if (!recording) return
             listOf(gpsOut, baroOut, motionOut).forEach { runCatching { it?.flush() } }
-            runCatching { rawOut?.flush() }
+            rawSafe { it.flush() }
+            // Nearly full phone: the raw log gives way, so the recording itself can go on.
+            if (rawOut != null && filesDir.usableSpace < RAW_MIN_FREE) endRaw()
             val s = SkiAnalyzer.analyze(gps, baro, jumps, motion)
             val alt = s.track.lastOrNull()?.altM ?: Double.NaN
-            TrackingState.update { it.copy(summary = s, currentAltM = alt) }
+            TrackingState.update { it.copy(summary = s, currentAltM = alt, rawCopy = rawCopy?.active == true) }
             val u = Units.fromPrefs(this@TrackingService)
             val text = "${LiveLabels.of(live.state)} · ${s.runCount} runs · ${u.alt(s.totalVerticalM)} vert · top ${u.speed(s.topSpeedMps)}"
             getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text))
@@ -349,6 +367,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val CHANNEL = "recording"
         private const val NOTIF_ID = 1
         private const val REFRESH_MS = 10_000L
+        private const val RAW_MIN_FREE = 100L * 1024 * 1024
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L
         private val SLOW_STATES = setOf(dev.skitracker.core.LiveState.LIFT, dev.skitracker.core.LiveState.BREAK)

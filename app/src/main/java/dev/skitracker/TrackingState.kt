@@ -20,6 +20,8 @@ data class LiveState(
     val hasBarometer: Boolean = false,
     val hasAccelerometer: Boolean = false,
     val rawLogging: Boolean = false,
+    /** The raw log is also being written to Download/Frostbyte. */
+    val rawCopy: Boolean = false,
     val liveState: DetectedState = DetectedState.UNKNOWN,
 )
 

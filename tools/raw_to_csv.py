@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Decode a Ski Tracker raw log (raw.bin.gz) into CSVs: accel.csv, gyro.csv, pressure.csv, gps.csv.
+"""Decode a Frostbyte raw log (raw.bin.gz, or the copy in Download/Frostbyte) into CSVs: accel.csv, gyro.csv, pressure.csv, gps.csv.
 
 Usage: raw_to_csv.py ski-raw-2026-12-20-0900.bin.gz [out_dir]
 Format: see core/src/main/kotlin/dev/skitracker/core/RawLog.kt
@@ -23,7 +23,13 @@ def main(path, out_dir):
 
     # Decompress incrementally so a file cut short (recording killed) still yields what was written.
     with open(path, "rb") as f:
-        data = zlib.decompressobj(16 + zlib.MAX_WBITS).decompress(f.read())
+        d, parts = zlib.decompressobj(16 + zlib.MAX_WBITS), []
+        try:
+            while chunk := f.read(256):
+                parts.append(d.decompress(chunk))
+        except zlib.error:
+            print("damaged from here on; keeping what came before")
+        data = b"".join(parts)
     if len(data) < 8 or struct.unpack(">ii", data[:8]) != (MAGIC, VERSION):
         sys.exit("not a raw ski log (or unsupported version)")
     i, n = 8, 0
@@ -40,7 +46,8 @@ def main(path, out_dir):
                 rec = struct.unpack_from(">qddfffff", data, i + 1); i += 45
                 w("gps.csv", ["t_us", "lat", "lon", "alt_m", "speed_mps", "acc_m", "vacc_m", "bearing"]).writerow(rec)
             else:
-                sys.exit(f"unknown record type {t} at byte {i}")
+                print(f"unknown record type {t} at byte {i}; keeping what came before")
+                break
         except struct.error:
             break  # truncated last record
         n += 1

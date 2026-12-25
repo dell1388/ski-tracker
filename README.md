@@ -32,7 +32,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Heat map** (Season): each trail coloured by how many different runs went down it, or by your average speed there; tap for runs, speeds, last day and trail name (`HeatGrid`). A run counts once per place however long it stays.
 - **Demo data** (Settings or empty Days tab): 5 made-up days at "Demo Peak" with lifts, named trails, lift lines, lunch and jumps (`DemoData` in core). Marked demo, never uploaded.
 - GPX export.
-- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats. `MotionProcessor.replay` rebuilds the turn and force data from it.
+- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats. `MotionProcessor.replay` rebuilds the turn and force data from it. On Android 10 and up the same file is also written to `Download/Frostbyte/` while recording (`RawCopy`, `SafeCopy`): on its own thread, forced to storage every 30 s, and kept when the day or the app is deleted. It ends early if the phone has under 300 MB free.
 
 ## How
 | Sensor | Rate | Used for |
