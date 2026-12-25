@@ -23,6 +23,8 @@ adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev
 ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10)) 39.60$((RANDOM%10)) $((3000-i%500)) >/dev/null 2>&1
   adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; adb emu sensor set gyroscope 0.$RANDOM:0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.3; done ) & FEED=$!
 
+case $SC in
+main)
 say "old version, then update over it"
 adb install old.apk; grant; rawon; start; sleep 20
 C0=$(cpu $(pid)); sleep 60; C1=$(cpu $(pid)); echo "0.16.0 cpu ticks in 60 s: $((C1-C0))"
@@ -58,7 +60,7 @@ Q=$(sh_ "content query --uri content://media/external_primary/downloads --projec
 
 say "Android's media service crashes mid-recording"
 start; sleep 20; N=$(newest); X=$(pid); A=$(size $D/$N)
-MP=$(sh_ "ps -A -o PID,NAME | grep -E 'providers.media' "); echo "$MP"
+MP=$(sh_ "ps -A -o PID,NAME | grep -E 'providers.media|process.media' "); echo "$MP"
 echo "$MP" | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; sleep 25
 ok "$(pid)" "$X" "recording process still alive"
 for i in 1 2 3 4 5 6; do B=$(size $D/$N 2>/dev/null); [ -n "$B" ] && break; sleep 5; done
@@ -70,17 +72,23 @@ say "copy folder ripped away mid-recording"
 start; sleep 15; X=$(pid); N=$(newest); adb shell rm -rf $D; sleep 25; ok "$(pid)" "$X" "still alive"
 O=$S/$(nsess)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); yes_ "[ $B -gt $A ]" "own raw log goes on"; stop
 
+;;
+full)
+adb install new.apk; grant; rawon
 say "phone fills up"
 start; sleep 45; N=$(newest); X=$(pid); sh_ df -k /data | tail -1
-F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-200*1024)*1024 )) /data/local/tmp/fill; sh_ df -k /data | tail -1
-sleep 60; A=$(size $D/$N); sleep 15; B=$(size $D/$N); ok "$A" "$B" "copy stops under 300 MB free"
+F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-320*1024)*1024 )) /data/local/tmp/fill; sh_ df -k /data | tail -1
+sleep 60; A=$(size $D/$N); sleep 15; B=$(size $D/$N); ok "$A" "$B" "copy stops under 400 MB free"
 adb pull $D/$N full.bin.gz >/dev/null; dec full.bin.gz
 O=$S/$(nsess)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); yes_ "[ $B -gt $A ]" "own raw log goes on"
-adb shell fallocate -l $((130*1024*1024)) /data/local/tmp/fill2; sh_ df -k /data | tail -1; sleep 25
+adb shell fallocate -l $((90*1024*1024)) /data/local/tmp/fill2; sh_ df -k /data | tail -1; sleep 25
 A=$(size $O); L1=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); sleep 25; B=$(size $O); L2=$(sh_ "wc -l < $S/$(nsess)/motion.csv")
-ok "$A" "$B" "raw log stops under 100 MB free"; yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"; ok "$(pid)" "$X" "still alive"
+ok "$A" "$B" "raw log stops under 250 MB free"; yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"; ok "$(pid)" "$X" "still alive"
 stop; adb shell rm /data/local/tmp/fill /data/local/tmp/fill2
 
+;;
+power)
+adb install new.apk; grant; rawon
 say "power cut"
 start; sleep 75; N=$(newest); KT=$(sh_ date +%s); (timeout 5 adb shell "echo b > /proc/sysrq-trigger"); sleep 15; boot
 adb pull $D/$N cut.bin.gz; adb pull $S/$(nsess)/raw.bin.gz cut-own.bin.gz; ls -l cut*.gz; dec cut.bin.gz
@@ -90,5 +98,29 @@ echo "app's own file:"; dec cut-own.bin.gz; sh_ "wc -l $S/$(nsess)/*.csv"
 say "clear data, uninstall"
 H=$(sh_ "cd $D && sha256sum *"); adb shell pm clear $P; ok "$(sh_ "cd $D && sha256sum *")" "$H" "copies survive clearing data"
 adb uninstall $P; sleep 5; ok "$(sh_ "cd $D && sha256sum *")" "$H" "copies survive uninstall"; sh_ "ls -l $D"
+;;
+lifts)
+kill $FEED; adb install new.apk; grant; adb shell am force-stop $P
+HERE="39.603916 -105.953871"
+( while true; do set -- $(cat here); adb emu geo fix $2 $1 2830 10 0 >/dev/null 2>&1; adb emu sensor set acceleration 0:0:9.81 >/dev/null 2>&1; sleep 0.5; done ) & FEED=$!
+at() { echo "$1 $2" > here; }
+look() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null; T=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[^"]+"' | cut -d'"' -f2 | tr '\n' '|'); echo "screen: $T"; }
+LF=/data/data/$P/files/lifts.txt
+say "real download from OpenStreetMap"
+at $HERE; start; for i in $(seq 12); do sleep 10; sh_ "test -s $LF && echo yes" | grep -q yes && break; done
+sh_ "head -3 $LF; wc -l $LF"; look
+stop; adb shell am force-stop $P
+say "no map, no signal"
+adb shell "rm -f $LF; svc wifi disable; svc data disable; cmd connectivity airplane-mode enable" 2>/dev/null; sleep 3
+start; sleep 75; look; yes_ "echo '$T' | grep -q 'no lift map yet'" "says no lift map"; yes_ "echo '$T' | grep -q 'Stopped'" "stays Stopped without a map"
+stop; adb shell am force-stop $P
+say "saved map, no signal"
+printf '39.6,-106.0\n39.603916,-105.953871\n39.605838,-105.941368\n' > lifts.txt; adb push lifts.txt /data/local/tmp/ >/dev/null
+adb shell "cp /data/local/tmp/lifts.txt $LF; chown \$(stat -c %u:%g /data/data/$P/files) $LF; restorecon $LF"
+start; sleep 75; look; yes_ "echo '$T' | grep -q 'Lift line'" "line at a lift"; yes_ "echo '$T' | grep -q '2 lifts mapped'" "says lifts mapped"
+stop; adb shell am force-stop $P; at 39.5985 -105.9560
+start; sleep 75; look; yes_ "echo '$T' | grep -q 'Stopped' && ! echo '$T' | grep -q 'Lift line'" "just stopped 600 m from a lift"; stop
+;;
+esac
 kill $FEED
 say "crashes"; adb logcat -d -b crash | grep -A12 $P | head -40
