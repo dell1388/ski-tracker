@@ -165,7 +165,7 @@ private fun ResortMap(s: SavedResort) {
     val tileVersion by Tiles.version.collectAsState()
     val b = remember(s) { s.resort.pistes.let { p -> doubleArrayOf(p.minOf { it.lats.min() }, p.maxOf { it.lats.max() }, p.minOf { it.lons.min() }, p.maxOf { it.lons.max() }) } }
     val fitC = (b[0] + b[1]) / 2 to (b[2] + b[3]) / 2
-    var zoomDelta by remember(s.file) { mutableStateOf(0.0) }
+    var zoomDelta by remember(s.file) { mutableStateOf(2.0) }
     var center by remember(s.file) { mutableStateOf<Pair<Double, Double>?>(null) }
     val fit = remember { DoubleArray(1) }
     Canvas(
