@@ -3,11 +3,13 @@ package dev.skitracker
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
+import android.net.Uri
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import dev.skitracker.core.SafeCopy
+import java.io.FileOutputStream
 import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -44,10 +46,9 @@ object RawCopy {
                 put(MediaStore.Downloads.RELATIVE_PATH, FOLDER)
             },
         ) ?: throw IOException("No Downloads folder")
-        // Keep a bare duplicate and close the provider's own handle: while that one is open, Android
-        // kills this app, recording and all, if its media service ever crashes.
-        val fd = (ctx.contentResolver.openFileDescriptor(uri, "w") ?: throw IOException("Can't open $name")).use { it.dup() }
-        val out = ParcelFileDescriptor.AutoCloseOutputStream(fd)
+        // Android 11 and up: write by path, as every other app reads. Through the provider's handle the
+        // bytes land underneath that shared view, which then goes on showing a cut-off file.
+        val out = (if (Build.VERSION.SDK_INT >= 30) byPath(ctx, uri) else null) ?: byHandle(ctx, uri)
         return object : SafeCopy.Target {
             override fun write(b: ByteArray) = out.write(b)
             override fun sync() = out.fd.sync()
@@ -57,6 +58,21 @@ object RawCopy {
                 rescan(ctx)
             }
         }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun byPath(ctx: Context, uri: Uri): FileOutputStream? = runCatching {
+        ctx.contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+            ?.use { c -> if (c.moveToFirst()) FileOutputStream(c.getString(0)) else null }
+    }.getOrNull()
+
+    /**
+     * Keeps a bare duplicate and closes the provider's own handle: while that one is open, Android
+     * kills this app, recording and all, if its media service ever crashes.
+     */
+    private fun byHandle(ctx: Context, uri: Uri): FileOutputStream {
+        val fd = (ctx.contentResolver.openFileDescriptor(uri, "w") ?: throw IOException("Can't open $uri")).use { it.dup() }
+        return ParcelFileDescriptor.AutoCloseOutputStream(fd)
     }
 
     /**
