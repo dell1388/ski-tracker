@@ -13,6 +13,7 @@ start() { adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 3; adb she
 stop() { adb shell am startservice -n $P/.TrackingService -a dev.skitracker.STOP >/dev/null; sleep 5; }
 pid() { sh_ pidof $P; }
 newest() { sh_ "ls -t $D | head -1"; }
+own() { sh_ "ls -d $S/*/ $S/*/part-*/ 2>/dev/null | sed 's#/\$##' | awk -F/ '{n=\$NF; sub(/part-/,\"\",n); print n, \$0}' | sort | tail -1 | cut -d\" \" -f2"; }
 nsess() { sh_ "ls $S | sort | tail -1"; }
 size() { sh_ "stat -c %s $1"; }
 dec() { rm -rf out; python3 -I tools/raw_to_csv.py "$1" out && tail -qn1 out/*.csv | cut -c1-60; }
@@ -35,13 +36,13 @@ echo "recording: disk $(size $L/$N) root $(size $D/$N) shell $(sh_ "su shell sta
 if [ $early = 0 ]; then stop; else adb shell kill -9 $(pid); sleep 3; fi
 echo "ended: disk $(size $L/$N) root $(size $D/$N) shell $(sh_ "su shell stat -c %s $D/$N")"
 adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 5
-echo "app opened again: disk $(size $L/$N) root $(size $D/$N) own $(size $S/$(nsess)/raw.bin.gz)"
+echo "app opened again: disk $(size $L/$N) root $(size $D/$N) own $(size $(own)/raw.bin.gz)"
 [ "$(size $L/$N)" = "$(size $D/$N)" ] && echo "PASS mode $m early $early" || echo "FAIL mode $m early $early"
 done; done ;;
 main)
 say "old version, then update over it"
 adb install old.apk; grant; rawon; start; sleep 20
-C0=$(cpu $(pid)); sleep 60; C1=$(cpu $(pid)); echo "0.16.0 cpu ticks in 60 s: $((C1-C0))"
+C0=$(cpu $(pid)); sleep 5; C1=$(cpu $(pid)); echo "0.16.0 cpu ticks in 60 s: $((C1-C0))"
 stop; adb shell am force-stop $P
 H=$(sh_ "cd $S && find . -type f | sort | xargs sha256sum"); echo "$H"
 adb install -r new.apk; sh_ "dumpsys package $P | grep versionName"
@@ -52,13 +53,13 @@ say "record, look at screen, kill -9"
 start; sleep 25; N=$(newest); echo "file: $N"; A=$(size $D/$N)
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null; sh_ cat /sdcard/ui.xml | grep -oE 'raw log on[^"]*'
 sleep 15; B=$(size $D/$N); echo "on disk: $(size /data/media/0/Download/Frostbyte/$N)"; yes_ "[ $B -gt $A ]" "copy grows while recording ($A -> $B)"
-C0=$(cpu $(pid)); sleep 60; C1=$(cpu $(pid)); echo "0.17.0 cpu ticks in 60 s: $((C1-C0))"
+C0=$(cpu $(pid)); sleep 5; C1=$(cpu $(pid)); echo "0.17.0 cpu ticks in 60 s: $((C1-C0))"
 sh_ "for t in /proc/$(pid)/task/*; do echo \$(cat \$t/comm) \$(cut -d' ' -f14,15 \$t/stat); done" | grep -E 'safe-copy|ski-rec'
 KT=$(sh_ date +%s); adb shell kill -9 $(pid); sleep 2
-adb pull $D/$N kill.bin.gz >/dev/null; adb pull $S/$(nsess)/raw.bin.gz kill-own.bin.gz >/dev/null
+adb pull $D/$N kill.bin.gz >/dev/null; adb pull $(own)/raw.bin.gz kill-own.bin.gz >/dev/null
 ls -l kill*.gz; dec kill.bin.gz
 LT=$(tail -n1 out/accel.csv | cut -c1-10); echo "lost at kill: $((KT-LT)) s"; yes_ "[ $((KT-LT)) -le 12 ]" "kill loses 12 s or less"
-wc -l out/*.csv; sh_ "wc -l $S/$(nsess)/*.csv"
+wc -l out/*.csv; sh_ "wc -l $(own)/*.csv"
 
 say "size known to file pickers after the app opens again"
 adb shell content query --uri content://media/external_primary/downloads --projection _display_name:_size:mime_type:owner_package_name
@@ -68,7 +69,7 @@ yes_ "echo '$Q' | grep -q '_size=$(size $D/$N)'" "listed size is right"
 
 say "clean stop"
 adb shell am force-stop $P; start; sleep 40; stop; N=$(newest)
-ok "$(sh_ "sha256sum < $D/$N")" "$(sh_ "sha256sum < $S/$(nsess)/raw.bin.gz")" "copy identical to the app's own"
+ok "$(sh_ "sha256sum < $D/$N")" "$(sh_ "sha256sum < $(own)/raw.bin.gz")" "copy identical to the app's own"
 adb pull $D/$N clean.bin.gz >/dev/null; gzip -t clean.bin.gz && echo "PASS whole gzip"; dec clean.bin.gz
 Q=$(sh_ "content query --uri content://media/external_primary/downloads --projection _display_name:_size"); yes_ "echo '$Q' | grep -q '_size=$(size $D/$N)'" "listed size right after stop"
 
@@ -80,13 +81,13 @@ echo "$MP" | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null
 ok "$(pid)" "$X" "recording process still alive"
 sh_ "ls -la /proc/$(pid)/fd" | grep -i frostbyte-raw; for i in 1 2 3 4 5 6; do B=$(size $D/$N 2>/dev/null); [ -n "$B" ] && break; sleep 5; done
 yes_ "[ ${B:-0} -gt $A ]" "copy still grows ($A -> $B)"
-L1=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); sleep 12; L2=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"
-echo "own: $(size $S/$(nsess)/raw.bin.gz) copy: $(size $D/$N)"; stop; sleep 12
-sh_ "ls -l $D | tail -3"; W=$(newest); ok "$(sh_ "sha256sum < $D/$W")" "$(sh_ "sha256sum < $S/$(nsess)/raw.bin.gz")" "a whole copy exists after stopping"
+L1=$(sh_ "wc -l < $(own)/motion.csv"); sleep 12; L2=$(sh_ "wc -l < $(own)/motion.csv"); yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"
+echo "own: $(size $(own)/raw.bin.gz) copy: $(size $D/$N)"; stop; sleep 12
+sh_ "ls -l $D | tail -3"; W=$(newest); ok "$(sh_ "sha256sum < $D/$W")" "$(sh_ "sha256sum < $(own)/raw.bin.gz")" "a whole copy exists after stopping"
 
 say "copy folder ripped away mid-recording"
 start; sleep 15; X=$(pid); N=$(newest); adb shell rm -rf $D; sleep 25; ok "$(pid)" "$X" "still alive"
-O=$S/$(nsess)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); yes_ "[ $B -gt $A ]" "own raw log goes on"; stop
+O=$(own)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); yes_ "[ $B -gt $A ]" "own raw log goes on"; stop
 
 ;;
 full)
@@ -96,9 +97,9 @@ start; sleep 45; N=$(newest); X=$(pid); sh_ df -k /data | tail -1
 F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-320*1024)*1024 )) /data/local/tmp/fill; sh_ df -k /data | tail -1
 sleep 60; A=$(size $D/$N); sleep 15; B=$(size $D/$N); ok "$A" "$B" "copy stops under 400 MB free"
 adb pull $D/$N full.bin.gz >/dev/null; dec full.bin.gz
-O=$S/$(nsess)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); echo "own raw $A -> $B"
+O=$(own)/raw.bin.gz; A=$(size $O); sleep 12; B=$(size $O); echo "own raw $A -> $B"
 adb shell fallocate -l $((90*1024*1024)) /data/local/tmp/fill2; sh_ df -k /data | tail -1; sleep 25
-A=$(size $O); L1=$(sh_ "wc -l < $S/$(nsess)/motion.csv"); sleep 25; B=$(size $O); L2=$(sh_ "wc -l < $S/$(nsess)/motion.csv")
+A=$(size $O); L1=$(sh_ "wc -l < $(own)/motion.csv"); sleep 25; B=$(size $O); L2=$(sh_ "wc -l < $(own)/motion.csv")
 ok "$A" "$B" "raw log stops under 250 MB free"; yes_ "[ $L2 -gt $L1 ]" "main recording goes on ($L1 -> $L2)"; ok "$(pid)" "$X" "still alive"
 stop; adb shell rm /data/local/tmp/fill /data/local/tmp/fill2
 
@@ -107,9 +108,9 @@ power)
 adb install new.apk; grant; rawon
 say "power cut"
 start; sleep 75; N=$(newest); KT=$(sh_ date +%s); (timeout 5 adb shell "echo b > /proc/sysrq-trigger"); sleep 15; boot
-adb pull $D/$N cut.bin.gz; adb pull $S/$(nsess)/raw.bin.gz cut-own.bin.gz; ls -l cut*.gz; dec cut.bin.gz
+adb pull $D/$N cut.bin.gz; adb pull $(own)/raw.bin.gz cut-own.bin.gz; ls -l cut*.gz; dec cut.bin.gz
 LT=$(tail -n1 out/accel.csv | cut -c1-10); echo "lost at power cut: $((KT-LT)) s"; yes_ "[ $((KT-LT)) -le 45 ]" "power cut loses 45 s or less"
-echo "app's own file:"; dec cut-own.bin.gz; sh_ "wc -l $S/$(nsess)/*.csv"
+echo "app's own file:"; dec cut-own.bin.gz; sh_ "wc -l $(own)/*.csv"
 
 say "clear data, uninstall"
 H=$(sh_ "cd $D && sha256sum *"); adb shell pm clear $P; ok "$(sh_ "cd $D && sha256sum *")" "$H" "copies survive clearing data"

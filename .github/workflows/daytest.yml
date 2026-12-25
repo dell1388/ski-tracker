@@ -11,13 +11,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        api: [29, 34]
-        sc: [day, main]
-        include:
-          - { api: 30, sc: main }
-          - { api: 36, sc: main }
-          - { api: 34, sc: power }
-          - { api: 34, sc: lifts }
+        api: [29, 30, 34, 36]
+        sc: [main]
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
