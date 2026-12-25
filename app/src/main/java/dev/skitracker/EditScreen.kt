@@ -169,8 +169,8 @@ private fun Editor(e: Editing, units: Units, go: (Editing) -> Unit) {
         item { States(span.activity) { go(e.become(it)) } }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Nudge("Start", span.startMs, e.startMoves, "the recording starts here") { go(e.moveStart(span.startMs + it)) }
-                Nudge("End", span.endMs, e.endMoves, "the recording stops here") { go(e.moveEnd(span.endMs + it)) }
+                Nudge("Start", span.startMs, e.startMoves, "nothing recorded before it") { go(e.moveStart(span.startMs + it)) }
+                Nudge("End", span.endMs, e.endMoves, "nothing recorded after it") { go(e.moveEnd(span.endMs + it)) }
             }
         }
         item {
