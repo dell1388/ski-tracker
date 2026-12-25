@@ -19,13 +19,13 @@ size() { sh_ "stat -c %s $1"; }
 dec() { rm -rf out; python3 -I tools/raw_to_csv.py "$1" out && tail -qn1 out/*.csv | cut -c1-60; }
 cpu() { sh_ "cat /proc/$1/stat" | awk '{print $14+$15}'; }
 boot
-adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev/null
+adb shell settings put system accelerometer_rotation 0; adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev/null
 # moving GPS and changing sensors
 ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10)) 39.60$((RANDOM%10)) $((3000-i%500)) >/dev/null 2>&1
   adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; adb emu sensor set gyroscope 0.$RANDOM:0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.3; done ) & FEED=$!
 
 mkdir -p pics
-look() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; T=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[^"]+"' | cut -d'"' -f2 | tr '\n' '|'); echo "$1: $T" | cut -c1-900; adb exec-out screencap -p > pics/$API-$1.png; }
+look() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; T=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[^"]+"' | cut -d'"' -f2 | tr -d "'" | tr '\n' '|'); echo "$1: $T" | cut -c1-900; adb exec-out screencap -p > pics/$API-$1.png; }
 has() { yes_ "echo '$T' | grep -qE '$1'" "$2"; }
 sums() { sh_ "cd $1 && find . -type f -not -name '*.txt' -not -name '*.json' -not -name '*.box' | sort | xargs sha256sum"; }
 down() { for i in $(seq $1); do adb shell input swipe 500 1700 500 500 300; sleep 1; done; }
@@ -58,5 +58,6 @@ sleep 35; look big-after-refresh
 for i in $(seq 25); do adb shell input swipe 500 500 500 1900 150; done; sleep 2; look big-back-up
 stop; sleep 3; look big-stopped; ok "$(sh_ "ls $S | wc -l")" 1 "one day"
 adb shell am force-stop $P; adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 6; look reopened; has "$R runs" "the saved day has all $R runs"
+adb shell input swipe 500 1700 500 700 300; sleep 1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="[0-9,]+ ft"[^>]*bounds="[^"]+"' | head -1 | grep -oE '[0-9]+' | tail -4 | tr '\n' ' '); set -- $XY; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 5; look day-page; down 30; look day-end; has "Export raw log" "raw export on the finished day"; has "Fix up" "fix-up on the finished day"
 kill $FEED
 say "crashes"; adb logcat -d -b crash | grep -A14 $P | head -60; adb logcat -d | grep -E "Frostbyte|Stats round" | tail -20

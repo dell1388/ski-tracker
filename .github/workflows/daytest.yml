@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         api: [29, 34]
-        sc: [day]
+        sc: [day, main, power]
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
@@ -44,9 +44,9 @@ jobs:
           echo no | avdmanager create avd -n t -k "$IMG" -d pixel_6 || echo no | avdmanager create avd -n t -k "$IMG"
           nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
           sleep 15; tail -5 emu.log; pgrep -f qemu-system || exit 1
-          bash ci/daytest.sh
+          if [ $SC = day ]; then bash ci/daytest.sh; else bash ci/rawtest.sh; fi
       - name: Pictures
-        if: always()
+        if: matrix.sc == 'day'
         run: |
           mkdir -p /tmp/out && cp pics/*.png /tmp/out/ && cd /tmp/out && git init -q -b one-day-pics-$API && git add -A
           git -c user.name=ci -c user.email=ci@localhost commit -qm "Throwaway: screenshots"
