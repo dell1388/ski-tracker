@@ -34,6 +34,7 @@ import dev.skitracker.core.DayRecord
 import dev.skitracker.core.Insights
 import dev.skitracker.core.LegType
 import dev.skitracker.core.RunQuery
+import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.TrailMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
