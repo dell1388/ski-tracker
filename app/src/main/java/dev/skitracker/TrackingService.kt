@@ -175,11 +175,10 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         airtime.flush()?.let(::addJump)
         flushBaroBucket()
         listOf(gpsOut, baroOut, jumpsOut, motionOut).forEach { runCatching { it?.close() } }
-        val copyWhole = rawCopy?.active == true
         runCatching { rawOut?.close() }
         // The copy finishes on its own thread; give it a moment before Android may end the app.
         runCatching { rawCopy?.awaitEnd(2_000) }
-        rawFile?.let { (own, startMs) -> if (!copyWhole) Thread({ RawCopy.makeWhole(applicationContext, own, startMs) }, "raw-whole").start() }
+        rawFile?.let { (own, startMs) -> if (rawCopy?.whole != true) Thread({ RawCopy.makeWhole(applicationContext, own, startMs) }, "raw-whole").start() }
         rawFile = null
         gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null; rawCopy = null
 

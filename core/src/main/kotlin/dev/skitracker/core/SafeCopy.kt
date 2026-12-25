@@ -59,6 +59,11 @@ class SafeCopy(
     @Volatile var active = false
         private set
 
+    /** True once everything written has reached the target and it was closed. */
+    @Volatile var whole = false
+        private set
+    @Volatile private var dropped = false
+
     private val thread = Thread(::run, "safe-copy").apply { isDaemon = true; start() }
 
     private fun run() {
@@ -73,11 +78,12 @@ class SafeCopy(
                 if (b != null && b.isNotEmpty()) target.write(b) else if (closing && queue.isEmpty()) break
                 if (System.nanoTime() - synced >= syncEveryMs * 1_000_000) {
                     target.sync()
-                    if (!target.hasRoom()) break
+                    if (!target.hasRoom()) { dropped = true; break }
                     synced = System.nanoTime()
                 }
             }
             target.sync()
+            whole = !dropped
         } catch (_: Throwable) {
             // Only the copy ends here; the caller finds out on its next write.
         } finally {
@@ -94,6 +100,7 @@ class SafeCopy(
         if (ended || closing) throw IOException("Copy ended")
         if (!queue.offer(b.copyOfRange(off, off + len))) {
             // A gap would spoil the rest of the file, so stop instead: what's queued still lands.
+            dropped = true
             closing = true
             throw IOException("Copy fell behind")
         }
