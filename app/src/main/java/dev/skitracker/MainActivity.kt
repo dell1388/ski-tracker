@@ -235,8 +235,6 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
 @Composable
 private fun LiveScreen(live: LiveState, units: Units) {
     val ctx = LocalContext.current
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     var confirmStop by remember { mutableStateOf(false) }
     val id = live.sessionId ?: return
     // Stats are kept fresh while this page is on screen, and brought up to date as it opens.
@@ -245,10 +243,10 @@ private fun LiveScreen(live: LiveState, units: Units) {
         onPauseOrDispose { TrackingState.watch(false) }
     }
 
-    // Everything a finished day shows, for today so far.
-    DetailScreen(id, units, onBack = {}, onDeleted = {}, live = live.summary ?: remember(id) { SessionSummary.empty(live.startMs) }, liveHeader = {
-        LiveHeader(live, units, now, onStop = { confirmStop = true })
-    })
+    // Everything a finished day shows, for today so far. The header follows the live state by itself,
+    // so the rest is only redrawn when the stats change.
+    val header: @Composable () -> Unit = remember(id, units) { { LiveHeader(units, onStop = { confirmStop = true }) } }
+    DetailScreen(id, units, onBack = {}, onDeleted = {}, live = live.summary ?: remember(id) { SessionSummary.empty(live.startMs) }, liveHeader = header)
 
     if (confirmStop) {
         AlertDialog(
@@ -262,8 +260,11 @@ private fun LiveScreen(live: LiveState, units: Units) {
 }
 
 @Composable
-private fun LiveHeader(live: LiveState, units: Units, now: Long, onStop: () -> Unit) {
+private fun LiveHeader(units: Units, onStop: () -> Unit) {
     val ctx = LocalContext.current
+    val live by TrackingState.state.collectAsStateWithLifecycle()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(Unit) { while (true) { now = System.currentTimeMillis(); delay(1000) } }
     val stateColor = Palette.state(live.liveState)
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
