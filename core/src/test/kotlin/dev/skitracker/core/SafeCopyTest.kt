@@ -43,7 +43,7 @@ class SafeCopyTest {
         assertTrue(copy.awaitEnd(5_000))
         assertContentEquals(own.toByteArray(), t.bytes.toByteArray())
         assertEquals(5_000, count(t.bytes))
-        assertTrue(t.closed && t.syncs > 1)
+        assertTrue(t.closed && t.syncs > 1 && copy.whole)
         assertFalse(copy.active)
     }
 
@@ -70,7 +70,9 @@ class SafeCopyTest {
         )
         broken.forEachIndexed { i, open ->
             val own = ByteArrayOutputStream()
-            log(TeeStream(own, SafeCopy(syncEveryMs = 0, open = open))) { Thread.sleep(1) }.close()
+            val copy = SafeCopy(syncEveryMs = 0, open = open)
+            log(TeeStream(own, copy)) { Thread.sleep(1) }.close()
+            assertTrue(copy.awaitEnd(5_000) && !copy.whole, "case $i")
             assertEquals(5_000, count(own), "case $i")
         }
     }
@@ -90,7 +92,7 @@ class SafeCopyTest {
         // Once unstuck, what had been queued still lands and reads back.
         gate.countDown()
         assertTrue(copy.awaitEnd(5_000))
-        assertTrue(count(t.bytes) in 100..4_999)
+        assertTrue(count(t.bytes) in 100..4_999 && !copy.whole)
     }
 
     @Test

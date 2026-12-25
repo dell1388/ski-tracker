@@ -12,6 +12,7 @@ import dev.skitracker.core.SafeCopy
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,45 +58,76 @@ object RawCopy {
     private fun open(ctx: Context, startMs: Long, suffix: String = ""): SafeCopy.Target {
         if (!hasRoom(ctx)) throw IOException("Phone nearly full")
         val name = "frostbyte-raw-" + SimpleDateFormat("yyyy-MM-dd-HHmmss", Locale.US).format(Date(startMs)) + suffix + ".bin.gz"
-        val out = if (Build.VERSION.SDK_INT >= 30) byPath(name) else byHandle(ctx, name)
-        return object : SafeCopy.Target {
-            override fun write(b: ByteArray) = out.write(b)
-            override fun sync() = out.fd.sync()
-            override fun hasRoom() = RawCopy.hasRoom(ctx)
-            override fun close() {
-                out.close()
-                rescan(ctx)
-            }
-        }
+        return if (Build.VERSION.SDK_INT >= 30) ByPath(ctx, name) else ByHandle(ctx, name)
     }
 
     /**
      * Android 11 and up: an ordinary file in Download, no permission needed. Making it through the media
      * library instead leaves other apps seeing a cut-off file, however complete it is on the phone.
+     *
+     * It is opened anew for each write (a few times a minute): Android kills any app that has a file open
+     * there, recording and all, if its media service crashes. Writes then wait for the service to return.
      */
-    private fun byPath(name: String): FileOutputStream {
+    private class ByPath(private val ctx: Context, name: String) : SafeCopy.Target {
         @Suppress("DEPRECATION")
-        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Frostbyte").apply { mkdirs() }
-        val f = File(dir, name)
-        if (!f.createNewFile()) throw IOException("$name is already there")
-        return FileOutputStream(f)
+        private val f = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Frostbyte")
+            .apply { mkdirs() }.let { File(it, name) }
+        private var size = 0L
+
+        init {
+            if (!f.createNewFile()) throw IOException("$name is already there")
+        }
+
+        override fun write(b: ByteArray) {
+            for (attempt in 1..TRIES) {
+                try {
+                    if (f.length() < size) throw IOException("Copy is gone")
+                    // Always from where the last good write ended, over anything a failed one left.
+                    RandomAccessFile(f, "rw").use { it.seek(size); it.write(b) }
+                    size += b.size
+                    return
+                } catch (e: IOException) {
+                    if (attempt == TRIES) throw e
+                    Thread.sleep(RETRY_MS)
+                }
+            }
+        }
+
+        override fun sync() { runCatching { RandomAccessFile(f, "rw").use { it.fd.sync() } } }
+        override fun hasRoom() = RawCopy.hasRoom(ctx)
+        override fun close() = rescan(ctx)
     }
 
     /** Android 10 only lets an app into Download through the media library. */
     @RequiresApi(29)
-    private fun byHandle(ctx: Context, name: String): FileOutputStream {
-        val uri = ctx.contentResolver.insert(
-            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-            ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.RELATIVE_PATH, FOLDER)
-            },
-        ) ?: throw IOException("No Downloads folder")
-        // A bare duplicate, with the provider's own handle closed: while that one is open, Android
-        // kills this app, recording and all, if its media service ever crashes.
-        val fd = (ctx.contentResolver.openFileDescriptor(uri, "w") ?: throw IOException("Can't open $name")).use { it.dup() }
-        return ParcelFileDescriptor.AutoCloseOutputStream(fd)
+    private class ByHandle(private val ctx: Context, name: String) : SafeCopy.Target {
+        private val out: FileOutputStream
+
+        init {
+            val uri = ctx.contentResolver.insert(
+                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+                ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.RELATIVE_PATH, FOLDER)
+                },
+            ) ?: throw IOException("No Downloads folder")
+            // A bare duplicate, with the provider's own handle closed: while that one is open, Android
+            // kills this app, recording and all, if its media service ever crashes.
+            val fd = (ctx.contentResolver.openFileDescriptor(uri, "w") ?: throw IOException("Can't open $name")).use { it.dup() }
+            out = ParcelFileDescriptor.AutoCloseOutputStream(fd)
+        }
+
+        override fun write(b: ByteArray) = out.write(b)
+        override fun sync() = out.fd.sync()
+        override fun hasRoom() = RawCopy.hasRoom(ctx)
+        override fun close() {
+            out.close()
+            rescan(ctx)
+        }
     }
+
+    private const val TRIES = 12
+    private const val RETRY_MS = 5_000L
 
     /**
      * Android notes a file's size when it is made, so file pickers can show a finished log as empty.
@@ -104,15 +136,24 @@ object RawCopy {
     fun rescan(ctx: Context) {
         if (Build.VERSION.SDK_INT < 29) return
         runCatching {
-            val paths = ArrayList<String>()
             @Suppress("DEPRECATION")
-            ctx.contentResolver.query(
-                MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
-                arrayOf(MediaStore.MediaColumns.DATA),
-                "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"),
-                "${MediaStore.MediaColumns.DATE_ADDED} DESC",
-            )?.use { c -> while (c.moveToNext() && paths.size < 5) c.getString(0)?.let(paths::add) }
-            if (paths.isNotEmpty()) MediaScannerConnection.scanFile(ctx.applicationContext, paths.toTypedArray(), null, null)
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Frostbyte")
+            // Android 10 may not list the folder, but does know this app's own files there.
+            val paths = dir.list()?.sortedDescending()?.map { File(dir, it).path }?.ifEmpty { null } ?: known(ctx)
+            if (paths.isNotEmpty()) MediaScannerConnection.scanFile(ctx.applicationContext, paths.take(5).toTypedArray(), null, null)
         }
+    }
+
+    @RequiresApi(29)
+    private fun known(ctx: Context): List<String> {
+        val out = ArrayList<String>()
+        @Suppress("DEPRECATION")
+        ctx.contentResolver.query(
+            MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),
+            arrayOf(MediaStore.MediaColumns.DATA),
+            "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"),
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC",
+        )?.use { c -> while (c.moveToNext()) c.getString(0)?.let(out::add) }
+        return out
     }
 }
