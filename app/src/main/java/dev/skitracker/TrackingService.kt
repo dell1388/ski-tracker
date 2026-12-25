@@ -74,6 +74,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private var rawOut: RawLog.Writer? = null
     /** The raw log's second copy in Download/Frostbyte. */
     private var rawCopy: SafeCopy? = null
+    /** The raw log's own file and when it was started. */
+    private var rawFile: Pair<File, Long>? = null
 
     private var baroSum = 0.0
     private var baroCount = 0
@@ -127,7 +129,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         gpsSlow = false
         val raw = Settings.rawLog(this)
         if (raw) {
-            val own = FileOutputStream(File(dir, SessionStore.RAW))
+            val file = File(dir, SessionStore.RAW)
+            rawFile = file to startMs
+            val own = FileOutputStream(file)
             rawCopy = runCatching { RawCopy.start(this, startMs) }.getOrNull()
             rawOut = RawLog.Writer(rawCopy?.let { TeeStream(own, it) } ?: own)
         }
@@ -171,9 +175,12 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         airtime.flush()?.let(::addJump)
         flushBaroBucket()
         listOf(gpsOut, baroOut, jumpsOut, motionOut).forEach { runCatching { it?.close() } }
+        val copyWhole = rawCopy?.active == true
         runCatching { rawOut?.close() }
         // The copy finishes on its own thread; give it a moment before Android may end the app.
         runCatching { rawCopy?.awaitEnd(2_000) }
+        rawFile?.let { (own, startMs) -> if (!copyWhole) Thread({ RawCopy.makeWhole(applicationContext, own, startMs) }, "raw-whole").start() }
+        rawFile = null
         gpsOut = null; baroOut = null; jumpsOut = null; motionOut = null; rawOut = null; rawCopy = null
 
         val summary = SkiAnalyzer.analyze(gps, baro, jumps, motion)
