@@ -75,7 +75,7 @@ internal object ResortStore {
     private fun reload(ctx: Context): List<SavedResort> {
         val before = _saved.value.orEmpty().associateBy { it.file.path }
         val list = dir(ctx).listFiles { f -> f.name.endsWith(".json") }.orEmpty().mapNotNull { f ->
-            val r = before[f.path]?.resort?.takeIf { it.savedMs == f.lastModified() } ?: Resort.parse(f.readText()) ?: return@mapNotNull null
+            val r = before[f.path]?.resort?.takeIf { it.savedMs == f.lastModified() } ?: runCatching { Resort.parse(f.readText()) }.getOrNull() ?: return@mapNotNull null
             measure(ctx, f, r)
         }.sortedByDescending { it.resort.savedMs }
         _saved.value = list
