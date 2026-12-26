@@ -230,6 +230,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private fun nextDay(nowMs: Long) {
         finish()
         gps.clear(); baro.clear(); jumps.clear(); motion.clear()
+        bootWallMs = nowMs - SystemClock.elapsedRealtime()
         begin(nowMs)
         updateStats()
     }
