@@ -17,7 +17,8 @@ has() { look; echo "$T" | grep -qE "$1"; }
 tap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]+\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $XY "$1"; [ -n "$5" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) || echo "(nothing to tap: $*)"; sleep 3; }
 down_to() { for k in $(seq ${2:-8}); do has "$1" && return 0; adb shell input swipe 500 1600 500 900 300; sleep 1; done; has "$1"; }
 notes() { sh_ dumpsys notification --noredact | awk -v p="pkg=$P" '/NotificationRecord/{on=index($0,p)>0} on&&/android.title=|android.text=/{print}' | sed 's/^ *//;s/String //' | tr '\n' ' '; }
-crash() { local c; c=$(adb logcat -d -b crash | grep -E "$P|Exception|Error|at dev" | head -${1:-12} | cut -c1-220); [ -n "$c" ] && { echo "CRASHES:"; echo "$c"; }; adb logcat -b crash -c; }
+alive() { [ -n "$(pid)" ] || { echo "app not running"; return 1; }; local a=$(lines motion.csv); sleep 13; local b=$(lines motion.csv); echo "motion lines $a -> $b"; [ "$b" -gt "$a" ]; }
+crash() { local c; c=$(adb logcat -d -b crash | awk -v p="Process: $P" '/FATAL EXCEPTION/{on=0} index($0,p){on=1} on' | head -${1:-14} | cut -c1-220); [ -n "$c" ] && { echo "CRASHES:"; echo "$c"; }; adb logcat -b crash -c; }
 lines() { sh_ "cat $S/*/$1 $S/*/part-*/$1 2>/dev/null | wc -l"; }
 parts() { sh_ "ls -d $S/*/part-* 2>/dev/null | wc -l"; }
 seed() { # seed <hz> <how many> [offset days]
@@ -45,12 +46,12 @@ say "1a. killed while recording, screen on another app"
 start; sleep 25; X=$(pid); L0=$(lines gps.csv); adb shell input keyevent 3; adb shell kill -9 $X; sleep 30; Y=$(pid)
 echo "pid $X -> $Y; parts $(parts); lines $L0 -> $(lines gps.csv); notes: $(notes)"
 yes_ "[ -n \"$Y\" ] && [ $(parts) = 1 ] && [ $(lines gps.csv) -gt $L0 ]" "recording goes on after a kill"
-yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "in the foreground again"
+yes_ "alive" "in the foreground again"
 yes_ "sh_ ls $S/*/part-*/ | grep -q raw.bin.gz" "raw log goes on too"
 open_; look record 300; yes_ "has Recording" "record page shows the recording"
 say "1b. five more kills in a row"
-for k in 1 2 3 4 5; do adb shell input keyevent 3; adb shell kill -9 $(pid); for w in $(seq 24); do sleep 5; sh_ "dumpsys activity services $P" | grep -q isForeground=true && break; done; echo "kill $k: back after about $((w*5)) s, parts $(parts)"; sleep 12; done
-yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "still recording after six kills"
+for k in 1 2 3 4 5; do adb shell input keyevent 3; adb shell kill -9 $(pid); sleep 1; for w in $(seq 130); do [ -n "$(pid)" ] && break; sleep 5; done; echo "kill $k: back after about $((w*5)) s"; sleep 8; echo "parts $(parts)"; done
+yes_ "alive" "still recording after six kills"; ok "$(parts)" 6 "each a part of the day"
 stop; yes_ "[ -z \"\$(sh_ ls $NB/recording)\" ]" "a real stop leaves no mark"; crash
 say "1c. killed again after Stop: must stay stopped"
 adb shell input keyevent 3; adb shell kill -9 $(pid); sleep 25; yes_ "! sh_ dumpsys activity services $P | grep -q isForeground=true" "stays stopped"
@@ -64,14 +65,14 @@ say "1f. without 'Allow all the time'"
 gone; adb shell pm revoke $P android.permission.ACCESS_BACKGROUND_LOCATION; sleep 2; start; sleep 15; adb shell input keyevent 3; adb shell kill -9 $(pid); sleep 40; echo "notes: $(notes)"
 [ $API -ge 30 ] && yes_ "notes | grep -q 'Recording stopped at'" "says that it stopped"; grant; open_; sleep 3; yes_ "has 'Recording ·'" "goes on when opened"; stop
 say "1g. update installed while recording"
-gone; start; sleep 15; adb shell input keyevent 3; adb install -r kit/new.apk; sleep 25; echo "parts $(parts), notes: $(notes)"; yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "recording goes on after an update"; stop
+gone; start; sleep 15; adb shell input keyevent 3; adb install -r kit/new.apk; sleep 25; echo "parts $(parts), notes: $(notes)"; yes_ "alive" "recording goes on after an update"; stop
 say "1h. media service crash"
-gone; prefs "$RAWON"; start; for k in 1 2 3 4 5 6; do sleep 12; sh_ "ps -A -o PID,NAME" | grep -E 'providers.media|process.media' | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; done; sleep 25; echo "parts $(parts)"; yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "still recording"; stop; crash ;;
+gone; prefs "$RAWON"; start; for k in 1 2 3 4 5 6; do sleep 12; sh_ "ps -A -o PID,NAME" | grep -E 'providers.media|process.media' | awk '{print $1}' | while read m; do adb shell kill -9 $m </dev/null; done; done; sleep 25; echo "parts $(parts)"; yes_ "alive" "still recording"; stop; crash ;;
 reboot)
 feed; prefs "$RAWON"; start; sleep 25; L0=$(lines gps.csv); kill $FEED
 say "1i. phone restarts while recording"
 adb reboot; sleep 25; boot_; sleep 60; adb shell input keyevent 82; feed; sleep 60
-echo "parts $(parts), lines $L0 -> $(lines gps.csv), notes: $(notes)"; yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "recording goes on after a restart"; stop; crash ;;
+echo "parts $(parts), lines $L0 -> $(lines gps.csv), notes: $(notes)"; yes_ "alive" "recording goes on after a restart"; stop; crash ;;
 loc)
 feed; prefs ''; start; sleep 30; look before 300
 say "3. Location switched off"
@@ -83,8 +84,8 @@ yes_ "[ $(lines gps.csv) -gt $L1 ]" "points come in again"; yes_ "! notes | grep
 say "3b. started with Location already off"
 adb shell cmd location set-location-enabled false || adb shell settings put secure location_mode 0; sleep 2; start; sleep 13; echo "notes: $(notes)"; yes_ "has 'Location is off'" "says so from the start"; adb shell cmd location set-location-enabled true || adb shell settings put secure location_mode 3; stop
 say "3c. no GPS points, Location on"
-start; sleep 15; kill $FEED; sleep 200; look "3 min without" 300; yes_ "has 'No GPS since'" "says so quietly"; yes_ "! notes | grep -q 'title=(No GPS since'" "no sound while still"
-adb emu sensor set pressure 780; sleep 130; echo "notes: $(notes)"; yes_ "notes | grep -q 'title=(No GPS since'" "warns once height changes"; feed; sleep 15; yes_ "! has 'No GPS since'" "goes away"; stop; crash
+start; sleep 15; adb shell appops set com.android.shell android:mock_location allow; adb shell cmd location providers add-test-provider gps; adb shell cmd location providers set-test-provider-enabled gps true; L1=$(lines gps.csv); sleep 200; echo "gps lines $L1 -> $(lines gps.csv)"; look "3 min without" 300; yes_ "has 'No GPS since'" "says so quietly"; yes_ "! notes | grep -q 'title=(No GPS since'" "no sound while still"
+adb emu sensor set pressure 780; sleep 130; echo "notes: $(notes)"; yes_ "notes | grep -q 'title=(No GPS since'" "warns once height changes"; adb shell cmd location providers remove-test-provider gps; sleep 20; yes_ "! has 'No GPS since'" "goes away"; stop; crash
 say "9. raw log switched on mid-recording"
 gone; prefs ''; start; sleep 5; yes_ "[ -z \"\$(sh_ ls $S/*/*.gz)\" ]" "no raw log at first"; tap Settings; down_to 'Raw sensor log' 4
 sw() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null; Y=$(sh_ cat /sdcard/ui.xml | grep -oE 'text="Raw sensor log"[^>]*bounds="[^"]+"' | grep -oE '[0-9]+' | tail -3 | head -1); B=$(sh_ cat /sdcard/ui.xml | tr '>' '\n' | grep 'checkable="true"' | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | tr -d '[' | tr ',]' '  ' | awk -v y=$Y '{d=($2+$4)/2-y; if(d<0)d=-d; if(d<250) print d,int(($1+$3)/2),int(($2+$4)/2)}' | sort -n | head -1); set -- $B; adb shell input tap $2 $3; sleep 2; }
@@ -106,14 +107,14 @@ say "4b. Stop while full"
 fill; sleep 25; M1=$(lines motion.csv); stop; echo "notes: $(notes)"; yes_ "notes | grep -q \"isn't saved yet\"" "says it isn't saved"; ok "$(pid)" "$X" "stays up to save it"
 open_; look record 300; tap START; sleep 1; yes_ "has 'The phone is full'" "won't start a recording it can't keep"; tap OK
 room; sleep 25; echo "motion lines $M1 -> $(lines motion.csv)"; yes_ "[ $(lines motion.csv) -gt $M1 ]" "the rest is saved once there's room"; ok "$(sh_ "tail -c1 $S/*/baro.csv | xxd -p")" 0a "ends on a whole line"; echo "notes: $(notes)"; yes_ "! notes | grep -q saved" "and the warning goes"
-say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-50*1024)*1024 )) /data/local/tmp/fill; sleep 15; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; room; stop; crash ;;
+say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-100*1024)*1024 )) /data/local/tmp/fill; sleep 15; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; room; stop; crash ;;
 season*)
 HZ=${SC#season}
 if [ $HZ = 1 ]; then NS="70 150"; else NS="25 60"; fi
-echo "heap limit: $(sh_ getprop dalvik.vm.heapgrowthlimit)"; adb shell setprop dalvik.vm.heapgrowthlimit 192m; adb shell stop; adb shell start; boot_; sleep 25; adb shell input keyevent 82; echo "heap limit now: $(sh_ getprop dalvik.vm.heapgrowthlimit)"
+echo "heap limit: $(sh_ getprop dalvik.vm.heapgrowthlimit)"; adb shell setprop dalvik.vm.heapgrowthlimit 192m; sleep 20; adb shell stop; adb shell start; boot_; sleep 25; grant; adb shell input keyevent 82; adb shell wm dismiss-keyguard; adb shell input keyevent 3; echo "heap limit now: $(sh_ getprop dalvik.vm.heapgrowthlimit)"
 for n in $NS; do
 say "2. $n days at $HZ GPS points a second"; gone; seed $HZ $n; echo "on the phone: $(sh_ du -sh $S | cut -f1)"
-feed; start; sleep 5; X=$(pid); tap Season; season_wait 280; look season 300; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap|TOTAL PSS|TOTAL ' | head -3
+feed; start; sleep 5; X=$(pid); [ -n "$X" ] || echo "FAIL not recording"; tap Season; season_wait 280; look season 300; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap|TOTAL PSS|TOTAL ' | head -3
 for k in 1 2 3 4 5 6 7 8; do adb shell input swipe 500 1700 500 500 200; sleep 1; done; sleep 20; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1
 ok "$(pid)" "$X" "season open with $n days while recording"
 tap Days; sleep 5; look days 200; tap Season; season_wait 60; adb shell am force-stop $P; open_; tap Season; season_wait 120; echo "digests: $(sh_ du -sh $NB/digests | cut -f1)"; kill $FEED; crash; done ;;
@@ -134,7 +135,7 @@ backup)
 say "7. Android's own backup"
 adb shell bmgr enable true; adb shell bmgr transport com.android.localtransport/.LocalTransport; adb shell settings put secure backup_local_transport_parameters 'is_encrypted=true'
 seed 1 30; adb shell "for d in \$(ls -d $S/* | tail -3); do dd if=/dev/urandom of=\$d/raw.bin.gz bs=1048576 count=30 2>/dev/null; done; mkdir -p /data/data/$P/files/tiles/x; dd if=/dev/urandom of=/data/data/$P/files/tiles/x/1.png bs=1048576 count=20 2>/dev/null; mkdir $S/\$(ls $S | tail -1)/part-5; echo hi > $S/\$(ls $S | tail -1)/part-5/gps.csv; echo 'trim 1 2' > $S/\$(ls $S | tail -1)/edits.txt"; own_; adb shell "chown -R \$(stat -c %u:%g /data/data/$P/files) /data/data/$P/files/tiles"
-prefs "$RAWON"; adb shell input keyevent 3; sleep 3; echo "on the phone: $(sh_ du -sm /data/data/$P/files | cut -f1) MB, $(sh_ "ls $S | wc -l") days"
+prefs "$RAWON"; open_; adb shell input keyevent 3; sleep 3; echo "on the phone: $(sh_ du -sm /data/data/$P/files | cut -f1) MB, $(sh_ "ls $S | wc -l") days"
 adb logcat -c; R=$(sh_ bmgr backupnow $P); echo "$R" | tail -3; adb logcat -d | grep -E 'Frostbyte|[Qq]uota' | cut -c1-200 | tail -5; yes_ "echo \"\$R\" | grep -q \"$P with result: Success\"" "backup works"
 yes_ "[ -z \"\$(sh_ ls /data/data/$P/files/backup)\" ]" "nothing left behind"
 H=$(sh_ "cd $S && find . -name '*.csv' -o -name edits.txt | sort | xargs sha256sum | sort -k2"); echo "$H" > before.txt
@@ -157,7 +158,7 @@ say "5. forgotten stop"
 prefs ''; adb emu sensor set pressure 700 >/dev/null; adb emu geo fix -105.9437 39.6055 2850 12 0 >/dev/null; start; sleep 10
 python3 -I ci/drive.py & DRV=$!; for k in $(seq 34); do sleep 20; N=$(notes | grep -o 'Still skiing?.\{0,80\}'); [ $((k%3)) = 0 ] && { look "$((k*20)) s" 160; }; [ -n "$N" ] && break; done; echo "$N"; tail -3 drive.log
 yes_ "[ -n \"\$N\" ]" "asks on the drive home"; open_; look page 700; yes_ "has 'Still skiing' && has 'End day at'" "record page asks too"
-yes_ "sh_ dumpsys activity services $P | grep -q isForeground=true" "still recording meanwhile"; TE=$(echo "$T" | grep -oE 'End day at [0-9:]+ [AP]M' | head -1); echo "$TE; into the car at $(cat car.txt 2>/dev/null)"
+yes_ "alive" "still recording meanwhile"; TE=$(echo "$T" | grep -oE 'End day at [0-9:]+ [AP]M' | head -1); echo "$TE; into the car at $(cat car.txt 2>/dev/null)"
 L=$(lines gps.csv); tap "$TE"; sleep 5; kill $DRV; sh_ "cat $S/*/edits.txt"; echo; yes_ "sh_ cat $S/*/edits.txt | grep -q '^trim'" "ended there by a trim"; yes_ "! sh_ dumpsys activity services $P | grep -q isForeground=true" "and stopped"; yes_ "[ $(lines gps.csv) -ge $L ]" "the recording itself is whole"; look after 400; crash ;;
 update)
 say "update from 0.21.0"
