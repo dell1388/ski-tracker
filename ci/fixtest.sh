@@ -12,9 +12,9 @@ open_() { adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 4; }
 start() { open_; adb shell am start-foreground-service -n $P/.TrackingService >/dev/null; sleep 2; }
 stop() { adb shell am startservice -n $P/.TrackingService -a dev.skitracker.STOP >/dev/null; sleep 4; }
 gone() { adb shell am force-stop $P; adb shell "rm -rf $S/* $NB/recording $NB/digests"; adb logcat -b crash -c; }
-look() { for q in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && break; sleep 2; done; T=$(sh_ cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"' | cut -d'"' -f2 | tr '\n' '|'); [ -n "$1" ] && echo "[$1] $T" | cut -c1-${2:-400}; }
+look() { for q in 1 2 3; do adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1 && break; sleep 2; done; T=$( (sh_ cat /sdcard/ui.xml | grep '</hierarchy>' || adb exec-out uiautomator dump /dev/tty 2>/dev/null) | grep -oE '(text|content-desc)="[^"]+"' | cut -d'"' -f2 | tr '\n' '|'); [ -n "$1" ] && echo "[$1] $T" | cut -c1-${2:-400}; }
 has() { look; echo "$T" | grep -qE "$1"; }
-tap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]+\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $XY "$1"; [ -n "$5" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) || echo "(nothing to tap: $*)"; sleep 3; }
+tap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$( (sh_ cat /sdcard/ui.xml | grep '</hierarchy>' || adb exec-out uiautomator dump /dev/tty 2>/dev/null) | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]+\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $XY "$1"; [ -n "$5" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) || echo "(nothing to tap: $*)"; sleep 3; }
 down_to() { for k in $(seq ${2:-8}); do has "$1" && return 0; adb shell input swipe 500 1600 500 900 300; sleep 1; done; has "$1"; }
 notes() { sh_ dumpsys notification --noredact | awk -v p="pkg=$P" '/NotificationRecord/{on=index($0,p)>0} on&&/android.title=|android.text=/{print}' | sed 's/^ *//;s/String //' | tr '\n' ' '; }
 alive() { [ -n "$(pid)" ] || { echo "app not running"; return 1; }; local a=$(lines motion.csv); sleep 13; local b=$(lines motion.csv); echo "motion lines $a -> $b"; [ "$b" -gt "$a" ]; }
@@ -78,7 +78,7 @@ echo "parts $(parts), lines $L0 -> $(lines gps.csv), notes: $(notes)"; yes_ "ali
 loc)
 feed; prefs ''; start; sleep 30; look before 300
 say "3. Location switched off"
-adb shell cmd location set-location-enabled false || adb shell settings put secure location_mode 0; sleep 14; look off 300; echo "notes: $(notes)"
+adb shell cmd location set-location-enabled false || adb shell settings put secure location_mode 0; sleep 14; look; echo "$T" | grep -q 'No location access' && tap Close; look off 300; echo "notes: $(notes)"
 yes_ "has 'Location is off'" "record page says so"; yes_ "notes | grep -q 'Location is off'" "notification says so"
 yes_ "sh_ dumpsys notification --noredact | grep -A3 'mId=\\?alerts\\|id=.alerts' | head -5 | grep -qE 'mImportance=4|importance=4' || sh_ dumpsys notification | grep -q 'alerts'" "loud channel"
 adb shell cmd location set-location-enabled true || adb shell settings put secure location_mode 3; sleep 25; L1=$(lines gps.csv); sleep 22; echo "gps lines $L1 -> $(lines gps.csv), notes: $(notes)"
@@ -96,7 +96,7 @@ sw; sleep 5; Z2=$(sh_ "stat -c %s $F1"); sleep 12; ok "$(sh_ "stat -c %s $F1")" 
 sh_ "ls -l $D"; for f in $(sh_ "ls $S/*/*.gz"); do adb pull $f r.gz >/dev/null; python3 -I tools/raw_to_csv.py r.gz out >/dev/null; wc -l out/accel.csv; H=$(sh_ sha256sum $f | cut -d' ' -f1); yes_ "sh_ sha256sum $D/* | grep -q $H" "same file in Download"; done; crash ;;
 full)
 feed; prefs "$RAWON"
-say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-160*1024)*1024 )) /data/local/tmp/fill; sleep 15; sh_ df -k /data | tail -1; sh_ mount | grep ' /data ' | cut -c1-60; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; adb shell rm -f /data/local/tmp/fill; sleep 13; yes_ "! notes | grep -q 'nearly full'" "goes away"; stop; gone
+say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-230*1024)*1024 )) /data/local/tmp/fill; sleep 15; sh_ df -k /data | tail -1; sh_ mount | grep ' /data ' | cut -c1-60; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; adb shell rm -f /data/local/tmp/fill; sleep 13; yes_ "! notes | grep -q 'nearly full'" "goes away"; stop; gone
 say "4. phone completely full while recording"
 start; sleep 25; X=$(pid); M0=$(lines motion.csv)
 fill() { F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-20*1024)*1024 )) /data/local/tmp/fill; adb shell "dd if=/dev/zero of=/data/local/tmp/fill2 bs=65536 2>/dev/null"; adb shell "dd if=/dev/zero of=/data/local/tmp/fill3 bs=4096 2>/dev/null"; sh_ df -k /data | tail -1; }
@@ -122,7 +122,7 @@ for k in 1 2 3 4 5 6 7 8; do adb shell input swipe 500 1700 500 500 200; sleep 1
 ok "$(pid)" "$X" "season open with $n days while recording"
 say "2b. averages over $n days"; for k in $(seq 25); do adb shell input swipe 500 700 500 1900 120; done; sleep 2; down_to 'Trail and lift averages' 8; tap 'Trail and lift averages →'; season_wait 60; look averages 500; shot averages$n
 avg_ 1 $n "the trail skied most"; tap Lifts; sleep 3; look; avg_ 2 $n "the lift ridden most"; shot lifts$n; tap 'Avg time'; sleep 2; look bytime 300
-for k in 1 2 3; do adb shell input swipe 500 1700 500 700 200; sleep 1; done; adb shell input tap 540 1000; sleep 3; look expanded 700; shot open$n; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1; ok "$(pid)" "$X" "still recording with the averages open"; adb shell input keyevent 4; sleep 2
+for k in 1 2 3; do adb shell input swipe 500 1700 500 700 200; sleep 1; done; adb shell input tap 540 1130; sleep 3; look expanded 700; shot open$n; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1; ok "$(pid)" "$X" "still recording with the averages open"; adb shell input keyevent 4; sleep 2
 tap Days; sleep 5; look days 200; tap Season; season_wait 60; adb shell am force-stop $P; open_; tap Season; season_wait 120; echo "digests: $(sh_ du -sh $NB/digests | cut -f1)"; kill $FEED; crash; done ;;
 other)
 seed 1 2; open_
@@ -186,7 +186,7 @@ for k in 1 2 3; do adb shell input keyevent 4 >/dev/null; done; open_; tap Seaso
 start; sleep 20; stop; ok "$(sh_ "ls $S | wc -l")" 5 "recording again adds to today"; crash
 yes_ "sh_ cat /data/data/$P/shared_prefs/settings.xml | grep -q raw_log" "settings kept" ;;
 turns)
-turnn() { tap Days; sleep 8; adb shell input tap 540 ${1:-600}; sleep 8; N=; for k in $(seq 9); do look; N=$(echo "$T" | grep -oE '\|Turns\|[0-9,]+' | head -1 | tr -dc 0-9); [ -n "$N" ] && break; adb shell input swipe 500 1600 500 900 300; sleep 1; done; }
+turnn() { tap Days; sleep 8; tap '16 runs[^"]*'; sleep 5; N=; for k in $(seq 9); do look; N=$(echo "$T" | grep -oE '\|Turns\|[0-9,]+' | head -1 | tr -dc 0-9); [ -n "$N" ] && break; adb shell input swipe 500 1600 500 900 300; sleep 1; done; }
 say "T1. a 0.21.0 day whose gyroscope paused once"
 adb install kit/old.apk; grant; adb shell "mkdir -p $S"; own_; seed 1 1; RD=$(sh_ "ls $S | head -1")
 adb shell "cd $S/$RD; cp motion.csv /data/local/tmp/whole.csv"
@@ -198,25 +198,25 @@ yes_ "[ ${HOLE:-0} -gt 0 ] && [ $((${HOLE:-0}*10)) -lt $((${ALL:-0}*8)) ]" "0.21
 ok "$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")" "$H" "the day's files untouched"; crash
 say "T1b. first lift"
 E=$(( $(cat kit/day1/first.txt) - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) + RD )); W=$(sh_ "date -d @$((E/1000)) +%I:%M" | sed 's/^0//')
-adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; look "day" 500; shot firstlift; F=$(echo "$T" | tr '\n' '|' | grep -oE '\|First lift\|[^|]+' | cut -d'|' -f3)
+adb shell am force-stop $P; open_; tap Days; sleep 6; tap '16 runs[^"]*'; sleep 8; look "day" 500; shot firstlift; F=$(echo "$T" | tr '\n' '|' | grep -oE '\|First lift\|[^|]+' | cut -d'|' -f3)
 echo "shown '$F', worked out $W"; yes_ "echo '$F' | grep -q '^$W'" "first lift time"
 down_to '\|Averages\|' 12; adb shell input swipe 500 1500 500 1000 300; sleep 1; look averages 700; shot dayaverages; yes_ "echo \"\$T\" | grep -qF '|Schoolmarm|5×|'" "the day's own averages"; for k in $(seq 14); do adb shell input swipe 500 700 500 1900 120; done
 adb shell input keyevent 4; tap Record; start; sleep 40; look "recording" 700; shot recording; yes_ "echo \"\$T\" | tr '\n' '|' | grep -qF '|First lift|–'" "a dash while recording without a lift"; stop; crash
 say "T1c. a wipeout in a day recorded before 0.22.0"
 wipes() { echo "$T" | grep -oE '\|Wipeouts\|[0-9–]+' | head -1 | cut -d'|' -f3; }
-adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; echo "before: $(wipes)"
+adb shell am force-stop $P; open_; tap Days; sleep 6; tap '16 runs[^"]*'; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; echo "before: $(wipes)"
 ok "$(wipes)" 0 "none without a fall"; adb shell am force-stop $P
 O=$(( RD - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) )); awk -F, -v o=$O 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);print}' kit/day1/fall.csv > fall.csv; adb push fall.csv /data/local/tmp/ >/dev/null; adb shell "cat /data/local/tmp/fall.csv > $S/$RD/motion.csv"; own_
-W=$(sh_ "date -d @$(( ($(cut -d' ' -f1 kit/day1/fall.txt) + O) / 1000 )) +%I:%M" | sed 's/^0//'); open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; shot wipeoutcount
+W=$(sh_ "date -d @$(( ($(cut -d' ' -f1 kit/day1/fall.txt) + O) / 1000 )) +%I:%M" | sed 's/^0//'); open_; tap Days; sleep 6; tap '16 runs[^"]*'; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; shot wipeoutcount
 ok "$(wipes)" 1 "one counted"; down_to "$W [AP]M · Run" 6; look list 600; shot wipeouts; yes_ "has '$W [AP]M · Run'" "listed at $W"
 L=$(echo "$T" | tr '|' '\n' | grep -m1 "$W [AP]M · Run"); tap "$L"; sleep 4; down_to '\|Wipeouts\|[0-9–]' 5; shot wipeoutrun; ok "$(wipes)" 1 "on its run"; crash
 say "T2. gyroscope stuck, then fine"
-gone; feed; prefs "$RAWON"; start; adb emu sensor set gyroscope 0:0:0; sleep 95; open_; look stuck 500; yes_ "has 'No turns since'" "says so"; yes_ alive "recording goes on"; adb logcat -d | grep 'switched it on again' | tail -3
+gone; feed; prefs "$RAWON"; start; adb emu sensor set gyroscope 0:0:0; ( while true; do adb emu sensor set acceleration 0:0:$((RANDOM%25)).$RANDOM >/dev/null 2>&1; sleep 0.3; done ) & SH=$!; sleep 95; open_; look stuck 500; yes_ "has 'No turns since'" "says so"; yes_ alive "recording goes on"; adb logcat -d | grep 'switched it on again' | tail -3
 ( while true; do adb emu sensor set gyroscope 0.$RANDOM:-0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.2; done ) & GY=$!
-sleep 35; open_; yes_ "! has 'No turns since'" "goes away"; stop; kill $GY
+sleep 35; open_; yes_ "! has 'No turns since'" "goes away"; stop; kill $GY $SH
 say "T3. turns made again from the raw log, and undone"
 RD=$(sh_ "ls $S | head -1"); adb shell am force-stop $P; adb shell "cd $S/$RD; head -40 motion.csv > m; cat m > motion.csv; rm m"; own_; H=$(sh_ "sha256sum $S/$RD/motion.csv $S/$RD/raw*")
-open_; tap Days; sleep 5; adb shell input tap 540 600; sleep 6; down_to 'Rebuild turns from the raw log' 14; tap 'Rebuild turns from the raw log'; sleep 12; sh_ "wc -l $S/$RD/motion*"
+open_; tap Days; sleep 5; tap '0 runs[^"]*'; sleep 6; down_to 'Rebuild turns from the raw log' 14; tap 'Rebuild turns from the raw log'; sleep 12; sh_ "wc -l $S/$RD/motion*"
 yes_ "[ $(sh_ "wc -l < $S/$RD/motion-raw.csv") -gt 200 ]" "made again"; ok "$(sh_ "sha256sum $S/$RD/motion.csv $S/$RD/raw*")" "$H" "recorded files untouched"
 down_to 'Use the turns as recorded' 14; tap 'Use the turns as recorded'; sleep 6; yes_ "[ -z \"\$(sh_ ls $S/$RD/motion-raw.csv)\" ]" "undone"; crash ;;
 esac
