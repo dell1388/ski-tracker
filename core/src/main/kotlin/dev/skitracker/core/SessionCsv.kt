@@ -87,8 +87,9 @@ object SessionCsv {
         MotionSample(
             c[0].toLongOrNull() ?: return@mapNotNull null,
             c[1].toDoubleOrNull() ?: Double.NaN,
-            c[2].toDoubleOrNull() ?: return@mapNotNull null,
-            c[3].toDoubleOrNull() ?: return@mapNotNull null,
+            // Before 0.22 a broken sensor reading could leave "NaN" here for the rest of the day.
+            c[2].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null,
+            c[3].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null,
         )
     }.toList()
 

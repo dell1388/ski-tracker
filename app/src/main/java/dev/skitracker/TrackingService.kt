@@ -37,8 +37,9 @@ import dev.skitracker.core.Jump
 import dev.skitracker.core.LiftArea
 import dev.skitracker.core.LineFile
 import dev.skitracker.core.LiveClassifier
-import dev.skitracker.core.MotionProcessor
+import dev.skitracker.core.MotionFeed
 import dev.skitracker.core.MotionSample
+import dev.skitracker.core.MotionWatch
 import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
 import dev.skitracker.core.SafeCopy
@@ -71,7 +72,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private val jumps = ArrayList<Jump>()
     private val motion = ArrayList<MotionSample>()
     private val airtime = AirtimeDetector()
-    private var motionProc = MotionProcessor()
+    private var motionFeed = MotionFeed()
+    private var motionWatch: MotionWatch? = null
     private val live = LiveClassifier()
     private var player: CuePlayer? = null
 
@@ -196,7 +198,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        motionProc = MotionProcessor(hasGyro = gyro != null)
+        motionFeed = MotionFeed(hasGyro = gyro != null)
+        motionWatch = MotionWatch(SystemClock.elapsedRealtime(), hasAccel = accel != null, hasGyro = gyro != null)
         TrackingState.update {
             LiveState(recording = true, startMs = startMs, hasBarometer = pressure != null, hasAccelerometer = accel != null)
         }
@@ -229,6 +232,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** Writes out and closes the files of the recording. What a full phone refuses stays in [unsaved]. */
     private fun finish() {
         airtime.flush()?.let(::addJump)
+        addMotion(motionFeed.drain())
         flushBaroBucket()
         rec?.files?.filterTo(unsaved) { !it.close() }
         closeRaw()
@@ -484,24 +488,27 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 Sensor.TYPE_PRESSURE -> w.pressure(tUs, v[0])
             }
         }
+        // A reading that isn't a number would spoil every average it gets into. The raw log keeps it as it came.
+        val used = if (event.sensor.type == Sensor.TYPE_PRESSURE) 1 else 3
+        for (i in 0 until used) if (!event.values[i].isFinite()) return
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
                 val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
                 live.onAccel(tMs, x, y, z)
                 airtime.onSample(tMs, x, y, z)?.let(::addJump)
-                motionProc.onAccel(bootWallMs * 1000 + event.timestamp / 1000, x, y, z)?.let {
-                    motion += it
-                    rec?.motion?.line(SessionCsv.motionLine(it))
-                }
+                motionWatch?.onAccel(x, y, z)
+                addMotion(motionFeed.onAccel(bootWallMs * 1000 + event.timestamp / 1000, x, y, z))
             }
 
-            Sensor.TYPE_GYROSCOPE -> motionProc.onGyro(
-                bootWallMs * 1000 + event.timestamp / 1000,
-                event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
-            )
+            Sensor.TYPE_GYROSCOPE -> {
+                val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
+                motionWatch?.onGyro(x, y, z)
+                addMotion(motionFeed.onGyro(bootWallMs * 1000 + event.timestamp / 1000, x, y, z))
+            }
 
             Sensor.TYPE_PRESSURE -> {
-                if (baroBucketStart < 0) baroBucketStart = tMs
+                // Also when the time went back: the one before was stamped wrong.
+                if (baroBucketStart < 0 || tMs < baroBucketStart - 1000) { baroBucketStart = tMs; baroSum = 0.0; baroCount = 0 }
                 baroSum += event.values[0]
                 baroCount++
                 if (tMs - baroBucketStart >= 1000) flushBaroBucket()
@@ -510,6 +517,27 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun addMotion(l: List<MotionSample>) {
+        for (m in l) {
+            motion += m
+            rec?.motion?.line(SessionCsv.motionLine(m))
+        }
+    }
+
+    /** No motion readings coming in: switch the sensor off and on again, and say so if that doesn't help. */
+    private fun checkMotion() {
+        val w = motionWatch ?: return
+        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        for (which in w.check(SystemClock.elapsedRealtime())) {
+            val s = sm.getDefaultSensor(if (which == MotionWatch.Which.GYRO) Sensor.TYPE_GYROSCOPE else Sensor.TYPE_ACCELEROMETER) ?: continue
+            sm.unregisterListener(this, s)
+            val ok = sm.registerListener(this, s, 20_000, handler)
+            android.util.Log.w("Frostbyte", "No readings from $which, switched it on again: $ok")
+        }
+        val lost = w.lostMs().let { if (it == 0L) 0L else System.currentTimeMillis() - (SystemClock.elapsedRealtime() - it) }
+        if ((lost == 0L) != (TrackingState.state.value.motionLostMs == 0L)) TrackingState.update { it.copy(motionLostMs = lost) }
+    }
 
     private fun flushBaroBucket() {
         if (baroCount == 0) return
@@ -559,6 +587,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             // Renewed as it goes: a long day must not outlast it.
             wakeLock?.acquire(WAKE_MS)
             checkGps()
+            checkMotion()
             forgot.onTick(now, baroAltM())
             showAsk()
             rec?.let { if (Zones.isNewDay(it.startMs, now, ZoneId.systemDefault())) nextDay(now) }

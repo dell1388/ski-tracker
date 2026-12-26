@@ -363,6 +363,10 @@ private fun LiveHeader(units: Units, onStop: () -> Unit) {
             Storage.LOW -> Notice("Phone is nearly full", "Free up some space so the recording can go on.")
             Storage.OK -> Unit
         }
+        if (live.motionLostMs > 0) Notice(
+            "No turns since ${SessionStore.clock(live.motionLostMs)}",
+            "The phone sends no motion readings. Runs are still recorded. If this stays, restarting the phone may help.",
+        )
         live.ask?.let { a ->
             Notice("Still skiing?", if (a.why == dev.skitracker.core.ForgotStop.Why.DRIVING) "It looks like you're driving." else "Nothing has moved since ${SessionStore.clock(a.sinceMs)}.") {
                 Button(onClick = { TrackingService.stop(ctx, a.sinceMs) }) { Text("End day at ${SessionStore.clock(a.sinceMs)}") }

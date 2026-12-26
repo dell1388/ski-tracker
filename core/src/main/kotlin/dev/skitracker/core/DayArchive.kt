@@ -12,7 +12,7 @@ import java.util.zip.ZipOutputStream
  */
 object DayArchive {
     private val FIRST = listOf("gps.csv", "baro.csv", "jumps.csv", "edits.txt", "zone.txt", "conditions.txt")
-    private const val THEN = "motion.csv"
+    private val THEN = listOf("motion.csv", "motion-raw.csv")
 
     /** Packs days from [sessions] into [out], never larger than [maxBytes]. Returns how many days are in it. */
     fun pack(sessions: File, out: File, maxBytes: Long): Int {
@@ -41,7 +41,7 @@ object DayArchive {
             fun parts(d: File) = listOf(d) + d.listFiles { f -> f.isDirectory && f.name.startsWith("part-") }.orEmpty().sorted()
             val kept = days.takeWhile { d -> add(parts(d).flatMap { p -> FIRST.map { File(p, it) } }.filter { it.isFile }) }
             packed = kept.size
-            kept.takeWhile { d -> add(parts(d).map { File(it, THEN) }.filter { it.isFile }) }
+            kept.takeWhile { d -> add(parts(d).flatMap { p -> THEN.map { File(p, it) } }.filter { it.isFile }) }
             // A zip needs something in it.
             if (packed == 0) { z.putNextEntry(ZipEntry("empty")); z.closeEntry() }
         }
