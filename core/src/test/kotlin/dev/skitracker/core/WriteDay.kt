@@ -24,6 +24,10 @@ class WriteDay {
             // The branch's own core may not know firstLiftMs yet.
             val l = SkiAnalyzer.analyze(d.gps.filter { it.tMs <= end }, d.baro.filter { it.tMs <= end }).lifts.minOf { it.startMs }
             File(dir, "first.txt").writeText("$l")
+            // The lift and the trail taken most, as the app should show them: name;times;seconds
+            val stored = SkiAnalyzer.analyze(SessionCsv.read(File(dir, "gps.csv"), SessionCsv::parseGps), SessionCsv.read(File(dir, "baro.csv"), SessionCsv::parseBaro))
+            val places = Averages.sort(Averages.ofDay(DayRecord("1", stored, TrailMatcher.match(stored, Overpass.parse(d.pistesJson)))), PlaceSort.COUNT)
+            File(dir, "avg.txt").writeText(listOf(PisteKind.RUN, PisteKind.LIFT).joinToString("\n", postfix = "\n") { k -> places.first { it.kind == k }.let { "${it.name};${it.count};${it.avgTimeS}" } })
             // The same day with one hard blow right before one of its own stops on a run.
             val gps = d.gps.filter { it.tMs <= end }; val baro = d.baro.filter { it.tMs <= end }; val m = d.motion.filter { it.tMs <= end }
             val clean = SkiAnalyzer.analyze(gps, baro, motion = m); check(clean.wipeouts.isEmpty())

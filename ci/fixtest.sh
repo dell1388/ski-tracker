@@ -28,6 +28,8 @@ seed() { # seed <hz> <how many> [offset days]
 for f in gps baro motion; do awk -F, -v o=$O 'BEGIN{OFS=\",\"} NR==1{print;next}{\$1=sprintf(\"%.0f\",\$1+o);print}' /data/local/tmp/d/\$f.csv > \$D/\$f.csv; done
 cp /data/local/tmp/d/pistes.json \$D/; echo t_ms > \$D/jumps.csv" >> seed.sh; done
   adb push seed.sh /data/local/tmp/ >/dev/null; adb shell sh /data/local/tmp/seed.sh; own_; }
+avg_() { local l=$(sed -n $1p kit/day$HZ/avg.txt) nm c t; nm=${l%%;*}; c=$(echo "$l" | cut -d';' -f2); t=$(python3 -c "import sys;v=round(float(sys.argv[1]));print('%dm %02ds'%(v//60,v%60))" ${l##*;})
+  echo "expected: $nm, $((c*$2))×, about $t; shown: $(echo "$T" | grep -oE "\|$nm\|[0-9]+×\|[^|]+")"; yes_ "echo \"\$T\" | grep -qF '|$nm|$((c*$2))×|'" "$3"; }
 season_wait() { local t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt ${1:-200} ] && [ -n "$(pid)" ]; do look; echo "$T" | grep -q 'Loading' || break; sleep 2; done; echo "season opened after $(( $(date +%s) - t0 )) s"; }
 boot_() { timeout 300 adb wait-for-device; timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; adb root >/dev/null; sleep 3; adb wait-for-device; }
 feed() { ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10)) 39.60$((RANDOM%10)) $((3000-i%500)) >/dev/null 2>&1; adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; sleep 0.4; done ) & FEED=$!; }
@@ -118,6 +120,9 @@ say "2. $n days at $HZ GPS points a second"; gone; seed $HZ $n; echo "on the pho
 feed; start; sleep 5; X=$(pid); [ -n "$X" ] || echo "FAIL not recording"; tap Season; season_wait 280; look season 300; for k in 1 2 3 4 5 6 7; do adb shell input swipe 500 1700 500 700 250; sleep 2; look; echo "$T" | grep -o 'Heat map[^|]*|[^|]*'; done; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap|TOTAL PSS|TOTAL ' | head -3
 for k in 1 2 3 4 5 6 7 8; do adb shell input swipe 500 1700 500 500 200; sleep 1; done; sleep 10; look bottom 600; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1
 ok "$(pid)" "$X" "season open with $n days while recording"
+say "2b. averages over $n days"; for k in $(seq 25); do adb shell input swipe 500 700 500 1900 120; done; sleep 2; down_to 'Trail and lift averages' 8; tap 'Trail and lift averages →'; season_wait 60; look averages 500; shot averages$n
+avg_ 1 $n "the trail skied most"; tap Lifts; sleep 3; look; avg_ 2 $n "the lift ridden most"; shot lifts$n; tap 'Avg time'; sleep 2; look bytime 300
+for k in 1 2 3; do adb shell input swipe 500 1700 500 700 200; sleep 1; done; adb shell input tap 540 1000; sleep 3; look expanded 700; shot open$n; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1; ok "$(pid)" "$X" "still recording with the averages open"; adb shell input keyevent 4; sleep 2
 tap Days; sleep 5; look days 200; tap Season; season_wait 60; adb shell am force-stop $P; open_; tap Season; season_wait 120; echo "digests: $(sh_ du -sh $NB/digests | cut -f1)"; kill $FEED; crash; done ;;
 other)
 seed 1 2; open_
@@ -195,6 +200,7 @@ say "T1b. first lift"
 E=$(( $(cat kit/day1/first.txt) - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) + RD )); W=$(sh_ "date -d @$((E/1000)) +%I:%M" | sed 's/^0//')
 adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; look "day" 500; shot firstlift; F=$(echo "$T" | tr '\n' '|' | grep -oE '\|First lift\|[^|]+' | cut -d'|' -f3)
 echo "shown '$F', worked out $W"; yes_ "echo '$F' | grep -q '^$W'" "first lift time"
+down_to '\|Averages\|' 12; adb shell input swipe 500 1500 500 1000 300; sleep 1; look averages 700; shot dayaverages; yes_ "echo \"\$T\" | grep -qF '|Schoolmarm|5×|'" "the day's own averages"; for k in $(seq 14); do adb shell input swipe 500 700 500 1900 120; done
 adb shell input keyevent 4; tap Record; start; sleep 40; look "recording" 700; shot recording; yes_ "echo \"\$T\" | tr '\n' '|' | grep -qF '|First lift|–'" "a dash while recording without a lift"; stop; crash
 say "T1c. a wipeout in a day recorded before 0.22.0"
 wipes() { echo "$T" | grep -oE '\|Wipeouts\|[0-9–]+' | head -1 | cut -d'|' -f3; }
