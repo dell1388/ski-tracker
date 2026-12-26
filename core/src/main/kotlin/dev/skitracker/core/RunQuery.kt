@@ -51,6 +51,8 @@ data class RunItem(
     /** Turn count and average turn force; 0 for days without motion data. */
     val turns: Int = 0,
     val turnG: Double = 0.0,
+    /** The day's time zone; null if not known. */
+    val zone: java.time.ZoneId? = null,
 ) {
     val bestAirS: Double get() = leg.jumps.maxOfOrNull { it.airtimeS } ?: 0.0
     val trailKey: String? get() = trail?.takeUnless { it.startsWith("Unnamed") }?.trim()?.lowercase()
@@ -72,16 +74,18 @@ object RunQuery {
 
     /** The day's runs, in order. [area] is the ski area for every run of the day. */
     fun fromDay(rec: DayRecord, area: String? = null): List<RunItem> {
-        val insights = Insights.runs(rec.summary).associateBy { it.leg }
+        // A day without its track brings these along ready-made.
+        val ready = rec.digest?.runs
+        val steepest = if (ready == null) Insights.runs(rec.summary).associate { it.leg to it.steepestPitchDeg } else emptyMap()
         var n = 0
         return rec.summary.legs.mapIndexedNotNull { i, leg ->
             if (leg.type != LegType.RUN) return@mapIndexedNotNull null
             n++
             val t = rec.trails?.getOrNull(i)
-            val ts = TurnStats.of(rec.summary, leg)
+            val x = ready?.getOrNull(n - 1) ?: TurnStats.of(rec.summary, leg).let { RunExtras(steepest[leg] ?: 0.0, it.count, it.avgTurnG) }
             RunItem(
                 rec.id, rec.summary.startMs, n, leg, t?.primary?.name, t?.label, Grade.of(t?.primary?.detail),
-                insights[leg]?.steepestPitchDeg ?: 0.0, area, ts.count, ts.avgTurnG,
+                x.steepestDeg, area, x.turns, x.turnG, rec.zone,
             )
         }
     }

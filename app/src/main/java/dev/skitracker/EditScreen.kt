@@ -36,6 +36,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,12 +82,10 @@ import dev.skitracker.core.TrackPoint
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
-private fun clockS(ms: Long): String = SimpleDateFormat("h:mm:ss a", Locale.getDefault()).format(Date(ms))
+@Composable
+private fun clockS(ms: Long): String = SessionStore.clockS(ms, LocalDayZone.current)
 
 /** "Run 3" for skiing, the state's name for the rest. */
 private fun names(spans: List<Span>): List<String> {
@@ -101,6 +100,12 @@ private fun names(spans: List<Span>): List<String> {
  */
 @Composable
 internal fun EditScreen(id: String, units: Units, onDone: () -> Unit) {
+    val ctx = LocalContext.current
+    CompositionLocalProvider(LocalDayZone provides SessionStore.zone(ctx, id)) { Edit(id, units, onDone) }
+}
+
+@Composable
+private fun Edit(id: String, units: Units, onDone: () -> Unit) {
     BackHandler { onDone() }
     val ctx = LocalContext.current
     var state by remember(id) { mutableStateOf<Editing?>(null) }
@@ -110,8 +115,9 @@ internal fun EditScreen(id: String, units: Units, onDone: () -> Unit) {
     val e = state
     fun go(next: Editing) {
         val old = state ?: return
+        // What's on screen is what's saved.
+        if (next.edits != old.edits) runCatching { SessionStore.saveEdits(ctx, id, next.edits) }.onFailure { sayFailed(ctx, "Couldn't save that change"); return }
         state = next
-        if (next.edits != old.edits) SessionStore.saveEdits(ctx, id, next.edits)
     }
 
     Surface(Modifier.fillMaxSize(), color = Palette.bg, contentColor = Color.White) { Column(Modifier.safeDrawingPadding()) {
@@ -275,7 +281,7 @@ private fun SegmentRow(name: String, sp: Span, day: SessionSummary, units: Units
             Text(name, fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal)
             Text(about(day, sp, units), color = Palette.muted, fontSize = 13.sp, maxLines = 1)
         }
-        Text(SessionStore.clock(sp.startMs), color = Palette.muted, fontSize = 13.sp, textAlign = TextAlign.End)
+        Text(dayClock(sp.startMs), color = Palette.muted, fontSize = 13.sp, textAlign = TextAlign.End)
     }
 }
 
@@ -290,7 +296,7 @@ private fun TrimCard(e: Editing, go: (Editing) -> Unit) {
     fun at(f: Float) = t0 + (f * span.toDouble()).toLong()
     Card(Modifier.fillMaxWidth()) {
         Column(Modifier.padding(12.dp)) {
-            Text("Keep the day from ${SessionStore.clock(at(trim.start))} to ${SessionStore.clock(at(trim.endInclusive))}", fontWeight = FontWeight.SemiBold)
+            Text("Keep the day from ${dayClock(at(trim.start))} to ${dayClock(at(trim.endInclusive))}", fontWeight = FontWeight.SemiBold)
             Text("Trim the walk from the car, or the drive home", color = Palette.muted, fontSize = 13.sp)
             RangeSlider(value = trim, onValueChange = { trim = it }, onValueChangeFinished = {
                 val a = at(trim.start); val b = at(trim.endInclusive)
@@ -351,6 +357,7 @@ private fun SegmentChart(e: Editing, onPick: (Long) -> Unit, onMoving: (Long) ->
     val to = minOf(track.last().tMs, span.endMs + pad)
     val alt = remember(e) { Insights.window(track, from.toDouble(), to.toDouble(), 600, { it.tMs.toDouble() }, { it.altM }) }
     val spd = remember(e) { Insights.window(track, from.toDouble(), to.toDouble(), 600, { it.tMs.toDouble() }, { it.speedMps }) }
+    val zone = LocalDayZone.current
     var held by remember(e) { mutableStateOf<Pair<Grip, Long>?>(null) }
     val a = held?.takeIf { it.first == Grip.START }?.second ?: span.startMs
     val b = held?.takeIf { it.first == Grip.END }?.second ?: span.endMs
@@ -434,8 +441,8 @@ private fun SegmentChart(e: Editing, onPick: (Long) -> Unit, onMoving: (Long) ->
             for (k in -1..1) drawLine(Palette.bg, g + Offset(k * 4.dp.toPx(), -5.dp.toPx()), g + Offset(k * 4.dp.toPx(), 5.dp.toPx()), 1.5.dp.toPx())
         }
         grip(x(a), -1, e.startMoves); grip(x(b), 1, e.endMoves)
-        held?.let { (g, t) -> small(clockS(t), x(t).coerceIn(44.dp.toPx(), size.width - 44.dp.toPx()), 16.dp.toPx(), Color.White, 14f, center = true) }
-        if (held == null) small(SessionStore.clock(from), 6.dp.toPx(), 16.dp.toPx())
+        held?.let { (g, t) -> small(SessionStore.clockS(t, zone), x(t).coerceIn(44.dp.toPx(), size.width - 44.dp.toPx()), 16.dp.toPx(), Color.White, 14f, center = true) }
+        if (held == null) small(SessionStore.clock(from, zone), 6.dp.toPx(), 16.dp.toPx())
     }
 }
 

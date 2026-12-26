@@ -35,7 +35,7 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
                 trail?.primary?.detail?.let { Text("● ", color = difficultyColor(it)) }
                 Text("Run ${run.no}" + (trail?.label?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
             }
-            Text("${SessionStore.clock(leg.startMs)} – ${SessionStore.clock(leg.endMs)}", color = Palette.muted, fontSize = 13.sp)
+            Text("${dayClock(leg.startMs)} – ${dayClock(leg.endMs)}", color = Palette.muted, fontSize = 13.sp)
         }
         item {
             StatGrid(

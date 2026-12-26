@@ -112,7 +112,7 @@ object PisteRepo {
         val text = file(ctx, id).takeIf { it.exists() }?.readText()
         val pistes = text?.let { runCatching { Overpass.parse(it) }.getOrNull() }
         val trails = pistes?.let { TrailMatcher.match(s, it) }
-        return DayRecord(id, s, trails, text?.let { Overpass.areaName(it) })
+        return DayRecord(id, s, trails, text?.let { Overpass.areaName(it) }, SessionStore.zone(ctx, id))
     }
 
     /** Ski area name from the cached map data, if any. */

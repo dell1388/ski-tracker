@@ -1,6 +1,7 @@
 package dev.skitracker
 
 import dev.skitracker.core.LiveState as DetectedState
+import dev.skitracker.core.ForgotStop
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,7 +26,19 @@ data class LiveState(
     /** Lifts known around here for the live state; null until they have been downloaded. */
     val liftsMapped: Int? = null,
     val liveState: DetectedState = DetectedState.UNKNOWN,
+    val gps: GpsTrouble = GpsTrouble.NONE,
+    /** With [GpsTrouble.NO_GPS]: when the last position came in. */
+    val gpsLostMs: Long = 0L,
+    val storage: Storage = Storage.OK,
+    /** The recorder thinks Stop may have been forgotten. */
+    val ask: ForgotStop.Ask? = null,
+    /** Stopped, but the phone is too full to write the rest of the day down. */
+    val unsaved: Boolean = false,
 )
+
+enum class GpsTrouble { NONE, LOCATION_OFF, NO_GPS }
+
+enum class Storage { OK, LOW, FULL }
 
 object LiveLabels {
     fun of(s: DetectedState): String = when (s) {

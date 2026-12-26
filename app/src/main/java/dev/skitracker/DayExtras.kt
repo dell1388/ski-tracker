@@ -39,9 +39,6 @@ import dev.skitracker.core.LegType
 import dev.skitracker.core.SessionSummary
 import kotlinx.coroutines.delay
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 // ---- replay -------------------------------------------------------------------------------
 
@@ -89,7 +86,7 @@ internal fun DayReplay(id: String, s: SessionSummary, trails: List<LegTrails?>?,
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
                 if (p != null) {
-                    Text("${SessionStore.clock(t)} · ${doing(s, spans, trails, t)}", fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    Text("${dayClock(t)} · ${doing(s, spans, trails, t)}", fontWeight = FontWeight.SemiBold, maxLines = 1)
                     Text("${units.speed(p.speedMps)} · ${units.alt(p.altM)}", color = Palette.muted, fontSize = 14.sp)
                 } else {
                     Text("Replay the day: drag or press play", color = Palette.muted, fontSize = 14.sp)
@@ -133,6 +130,7 @@ private fun statValue(st: ShareStat, s: SessionSummary, u: Units): String = when
 @Composable
 internal fun ShareDialog(s: SessionSummary, area: String?, units: Units, onClose: () -> Unit) {
     val ctx = LocalContext.current
+    val zone = LocalDayZone.current
     var picked by remember { mutableStateOf(setOf(ShareStat.RUNS, ShareStat.VERTICAL, ShareStat.TOP, ShareStat.DISTANCE)) }
     var withMap by remember { mutableStateOf(true) }
     AlertDialog(
@@ -153,7 +151,8 @@ internal fun ShareDialog(s: SessionSummary, area: String?, units: Units, onClose
         },
         confirmButton = {
             TextButton(onClick = {
-                val uri = shareImage(ctx, s, area, units, ShareStat.entries.filter { it in picked }, withMap)
+                val uri = runCatching { shareImage(ctx, s, area, units, ShareStat.entries.filter { it in picked }, withMap, zone) }
+                    .getOrElse { sayFailed(ctx, "Couldn't make the picture"); return@TextButton }
                 val send = Intent(Intent.ACTION_SEND).setType("image/png").putExtra(Intent.EXTRA_STREAM, uri)
                     .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 ctx.startActivity(Intent.createChooser(send, "Share the day"))
@@ -164,7 +163,7 @@ internal fun ShareDialog(s: SessionSummary, area: String?, units: Units, onClose
     )
 }
 
-private fun shareImage(ctx: Context, s: SessionSummary, area: String?, u: Units, stats: List<ShareStat>, withMap: Boolean): android.net.Uri {
+private fun shareImage(ctx: Context, s: SessionSummary, area: String?, u: Units, stats: List<ShareStat>, withMap: Boolean, zone: java.time.ZoneId?): android.net.Uri {
     val w = 1080
     val rows = (stats.size + 1) / 2
     val mapH = if (withMap) 900 else 0
@@ -175,7 +174,7 @@ private fun shareImage(ctx: Context, s: SessionSummary, area: String?, u: Units,
     fun paint(color: Color, size: Float, bold: Boolean = false) = Paint().apply {
         isAntiAlias = true; this.color = color.toArgb(); textSize = size; if (bold) typeface = Typeface.DEFAULT_BOLD
     }
-    c.drawText(SimpleDateFormat("EEEE, MMMM d, yyyy", Locale.getDefault()).format(Date(s.startMs)), 60f, 120f, paint(Color.White, 54f, true))
+    c.drawText(SessionStore.longDay(s.startMs, zone), 60f, 120f, paint(Color.White, 54f, true))
     c.drawText(area ?: "A day on the mountain", 60f, 190f, paint(Palette.muted, 40f))
     var y = 240f
     if (withMap && s.track.size >= 2) {
@@ -213,8 +212,7 @@ private fun shareImage(ctx: Context, s: SessionSummary, area: String?, u: Units,
         c.drawText(statValue(st, s, u), x, yy + 125, paint(Color.White, 64f, true))
     }
     c.drawText("Frostbyte", 60f, h - 50f, paint(Palette.accent, 34f, true))
-    val dir = File(ctx.cacheDir, "exports").apply { mkdirs() }
-    val f = File(dir, "ski-day-" + SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(s.startMs)) + ".png")
+    val f = File(SessionStore.exports(ctx), "ski-day-" + dev.skitracker.core.Zones.date(s.startMs, zone ?: java.time.ZoneId.systemDefault()) + ".png")
     f.outputStream().use { bmp.compress(Bitmap.CompressFormat.PNG, 100, it) }
     return FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
 }

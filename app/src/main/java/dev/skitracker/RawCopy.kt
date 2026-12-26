@@ -1,5 +1,6 @@
 package dev.skitracker
 
+import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaScannerConnection
@@ -12,6 +13,7 @@ import dev.skitracker.core.SafeCopy
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -23,6 +25,13 @@ import java.util.Locale
  * data and uninstalling. Needs no permission from Android 10 on; older phones go without.
  */
 object RawCopy {
+    @Suppress("DEPRECATION")
+    private fun folder() = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "Frostbyte")
+
+    @RequiresApi(29)
+    @Suppress("FunctionName")
+    private fun COLLECTION() = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
     val supported = Build.VERSION.SDK_INT >= 29
     private const val FOLDER = "Download/Frostbyte"
     /** Room to leave on the phone: the recording itself must never run out because of the copy. */
@@ -52,6 +61,46 @@ object RawCopy {
                 t.sync()
             }
         }
+    }
+
+    /** True if Download/Frostbyte holds a file with exactly the bytes of [own], whatever its name. Blocking. */
+    fun hasSame(ctx: Context, own: File): Boolean {
+        if (Build.VERSION.SDK_INT < 29 || !own.isFile) return false
+        val size = own.length()
+        return runCatching { copies(ctx).any { (n, open) -> n == size && open()?.let { same(own.inputStream(), it) } == true } }.getOrDefault(false)
+    }
+
+    /** Size of each file in the folder, and how to read it. */
+    @RequiresApi(29)
+    private fun copies(ctx: Context): List<Pair<Long, () -> InputStream?>> {
+        if (Build.VERSION.SDK_INT >= 30) return folder().listFiles().orEmpty().filter { it.isFile }.map { f -> f.length() to { runCatching { f.inputStream() }.getOrNull() } }
+        val out = ArrayList<Pair<Long, () -> InputStream?>>()
+        ctx.contentResolver.query(COLLECTION(), arrayOf(MediaStore.MediaColumns._ID), "${MediaStore.MediaColumns.RELATIVE_PATH} = ?", arrayOf("$FOLDER/"), null)?.use { c ->
+            while (c.moveToNext()) {
+                val uri = ContentUris.withAppendedId(COLLECTION(), c.getLong(0))
+                // The library's own idea of the size can be out of date.
+                val n = runCatching { ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } }.getOrNull() ?: continue
+                out += n to { runCatching { ctx.contentResolver.openInputStream(uri) }.getOrNull() }
+            }
+        }
+        return out
+    }
+
+    private fun same(a: InputStream, b: InputStream): Boolean = a.buffered(65_536).use { x -> b.buffered(65_536).use { y ->
+        val p = ByteArray(65_536); val q = ByteArray(65_536)
+        while (true) {
+            val n = x.readNBytesInto(p)
+            if (n != y.readNBytesInto(q)) return false
+            for (i in 0 until n) if (p[i] != q[i]) return false
+            if (n < p.size) return true
+        }
+        @Suppress("UNREACHABLE_CODE") false
+    } }
+
+    private fun InputStream.readNBytesInto(b: ByteArray): Int {
+        var at = 0
+        while (at < b.size) { val n = read(b, at, b.size - at); if (n < 0) break; at += n }
+        return at
     }
 
     @RequiresApi(29)

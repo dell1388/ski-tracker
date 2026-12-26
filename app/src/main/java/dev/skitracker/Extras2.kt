@@ -18,6 +18,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -31,16 +32,16 @@ import dev.skitracker.core.Badge
 import dev.skitracker.core.Conditions
 import dev.skitracker.core.DayRecord
 import dev.skitracker.core.Leg
+import dev.skitracker.core.SafeFile
 import dev.skitracker.core.Segment
 import dev.skitracker.core.Segments
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.Weather
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 // ---- conditions ---------------------------------------------------------------------------
@@ -84,10 +85,10 @@ object ConditionsRepo {
     /** Blocking; run off the main thread. */
     fun fetch(ctx: Context, id: String, s: SessionSummary): Result<Conditions> = runCatching {
         val p = s.track.getOrNull(s.track.size / 2) ?: error("No GPS track")
-        val zone = java.time.ZoneId.systemDefault()
+        val zone = SessionStore.zoneOrHere(ctx, id)
         val day = java.time.Instant.ofEpochMilli(s.startMs).atZone(zone).toLocalDate()
         val age = java.time.temporal.ChronoUnit.DAYS.between(day, java.time.LocalDate.now(zone))
-        val model = runCatching { Weather.parse(get(Weather.url(p.lat, p.lon, s.startMs))) }.getOrNull()
+        val model = runCatching { Weather.parse(get(Weather.url(p.lat, p.lon, s.startMs, zone = zone))) }.getOrNull()
         val nws = if (age > dev.skitracker.core.Nws.KEEP_DAYS) null else runCatching {
             val list = dev.skitracker.core.Nws.stations(get(dev.skitracker.core.Nws.stationsUrl(get(dev.skitracker.core.Nws.pointUrl(p.lat, p.lon)))!!))
             val st = list.firstOrNull { it.distanceKm(p.lat, p.lon) <= 40 }!!
@@ -134,8 +135,10 @@ internal fun ConditionsCard(c: Conditions?, failed: String?, units: Units, onRet
 object SegmentStore {
     private fun file(ctx: Context) = File(ctx.filesDir, "segments.txt")
     fun all(ctx: Context): List<Segment> = file(ctx).takeIf { it.exists() }?.let { Segments.parse(it.readText()) } ?: emptyList()
-    fun add(ctx: Context, s: Segment) = file(ctx).writeText(Segments.format(all(ctx) + s))
-    fun remove(ctx: Context, id: String) = file(ctx).writeText(Segments.format(all(ctx).filter { it.id != id }))
+    /** False if the phone was too full to save it; the others are kept either way. */
+    fun add(ctx: Context, s: Segment): Boolean = save(ctx, all(ctx) + s)
+    fun remove(ctx: Context, id: String): Boolean = save(ctx, all(ctx).filter { it.id != id })
+    private fun save(ctx: Context, l: List<Segment>) = runCatching { SafeFile.write(file(ctx), Segments.format(l)) }.isSuccess
 }
 
 /** On a run: pick part of it and save it as a segment to time yourself on. */
@@ -165,7 +168,8 @@ internal fun MakeSegment(s: SessionSummary, leg: Leg, defaultName: String, units
             OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Name") }, singleLine = true, modifier = Modifier.fillMaxWidth())
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(enabled = name.isNotBlank() && part.size >= 5, onClick = {
-                    Segments.fromTrack(System.currentTimeMillis().toString(), name.trim(), part)?.let { SegmentStore.add(ctx, it) }
+                    val g = Segments.fromTrack(System.currentTimeMillis().toString(), name.trim(), part)
+                    if (g != null && !SegmentStore.add(ctx, g)) { sayFailed(ctx, "Couldn't save the segment"); return@Button }
                     open = false; saved = "Saved “${name.trim()}”. See Season → Segments."
                 }) { Text("Save segment") }
                 TextButton(onClick = { open = false }) { Text("Cancel") }
@@ -173,8 +177,6 @@ internal fun MakeSegment(s: SessionSummary, leg: Leg, defaultName: String, units
         }
     }
 }
-
-private val segDay = SimpleDateFormat("MMM d", Locale.getDefault())
 
 /** Each segment with your quickest times across every recorded day. */
 @Composable
@@ -186,18 +188,23 @@ internal fun SegmentBoards(days: List<DayRecord>, units: Units, onOpenDay: (Stri
         Text("No segments yet. Open a run and tap Make a segment.", color = Color.Gray, fontSize = 14.sp)
         return
     }
+    // Reads every day's track, one after the other.
+    val boards by produceState<Map<String, List<dev.skitracker.core.Effort>>?>(null, segs, days) {
+        value = withContext(Dispatchers.IO) { Segments.leaderboards(segs, days) }
+    }
     for (seg in segs) {
-        val board = remember(seg, days) { Segments.leaderboard(seg, days) }
+        val board = boards?.let { it[seg.id].orEmpty() }
         Card(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("${seg.name} · ${board.size}×", fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                    Text(seg.name + (board?.let { " · ${it.size}×" } ?: ""), fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { SegmentStore.remove(ctx, seg.id); version++ }) { Text("Delete") }
                 }
+                if (board == null) { Text("Timing your runs…", color = Color.Gray, fontSize = 14.sp); return@Column }
                 if (board.isEmpty()) Text("No times yet", color = Color.Gray, fontSize = 14.sp)
                 board.take(5).forEachIndexed { i, e ->
                     Text(
-                        "${i + 1}. ${Units.duration(e.durationS)} · ${segDay.format(Date(e.startMs))} ${SessionStore.clock(e.startMs)} · top ${units.speed(e.topSpeedMps)}" +
+                        "${i + 1}. ${Units.duration(e.durationS)} · ${SessionStore.shortDay(e.startMs, e.zone)} ${SessionStore.clock(e.startMs, e.zone)} · top ${units.speed(e.topSpeedMps)}" +
                             if (i == 0 && board.size > 1) "  ★ best" else "",
                         fontSize = 14.sp,
                         modifier = Modifier.padding(top = 2.dp).clickable { onOpenDay(e.dayId) },
@@ -220,7 +227,7 @@ internal fun BadgeList(badges: List<Badge>) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(if (b.earnedMs != null) "★ " else "☆ ", color = if (b.earnedMs != null) Palette.warn else Palette.muted)
                     Text(b.title, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
-                    b.earnedMs?.let { Text(segDay.format(Date(it)), color = Palette.muted, fontSize = 13.sp) }
+                    b.earnedMs?.let { Text(SessionStore.shortDay(it, b.zone), color = Palette.muted, fontSize = 13.sp) }
                 }
                 Text(b.detail, color = Color.Gray, fontSize = 14.sp)
                 if (b.earnedMs == null && b.progress > 0) {

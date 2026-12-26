@@ -4,7 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 
 /** A milestone. [earnedMs] is the day it was first reached, null if not yet. */
-data class Badge(val id: String, val title: String, val detail: String, val earnedMs: Long?, val progress: Double)
+data class Badge(val id: String, val title: String, val detail: String, val earnedMs: Long?, val progress: Double, val zone: ZoneId? = null)
 
 /**
  * Milestones from every recorded day. Imperial thresholds (10,000 ft days, 50 mph) because
@@ -20,13 +20,13 @@ object Badges {
 
         fun firstDay(id: String, title: String, detail: String, progress: (List<DayRecord>) -> Double, test: (DayRecord) -> Boolean) {
             val hit = sorted.firstOrNull(test)
-            out += Badge(id, title, detail, hit?.summary?.startMs, if (hit != null) 1.0 else progress(sorted).coerceIn(0.0, 0.99))
+            out += Badge(id, title, detail, hit?.summary?.startMs, if (hit != null) 1.0 else progress(sorted).coerceIn(0.0, 0.99), hit?.zone)
         }
         fun cumulative(id: String, title: String, detail: String, goal: Double, value: (DayRecord) -> Double) {
             var sum = 0.0
-            var at: Long? = null
-            for (d in sorted) { sum += value(d); if (at == null && sum >= goal) at = d.summary.startMs }
-            out += Badge(id, title, detail, at, (sum / goal).coerceAtMost(1.0))
+            var at: DayRecord? = null
+            for (d in sorted) { sum += value(d); if (at == null && sum >= goal) at = d }
+            out += Badge(id, title, detail, at?.summary?.startMs, (sum / goal).coerceAtMost(1.0), at?.zone)
         }
         val maxOfDays = { f: (DayRecord) -> Double -> { l: List<DayRecord> -> l.maxOfOrNull(f) ?: 0.0 } }
 
@@ -51,10 +51,10 @@ object Badges {
         val areas = sorted.mapNotNull { it.area }.distinct()
         val third = sorted.mapNotNull { it.area }.distinct().getOrNull(2)
         out += Badge("areas3", "Explorer", "Ski 3 different mountains", third?.let { a -> sorted.first { it.area == a }.summary.startMs },
-            (areas.size / 3.0).coerceAtMost(1.0))
-        fun hour(ms: Long) = Instant.ofEpochMilli(ms).atZone(zone).let { it.hour + it.minute / 60.0 }
-        firstDay("early", "Early bird", "First run before 9:00", { 0.0 }) { d -> d.summary.runs.firstOrNull()?.let { hour(it.startMs) < 9.0 } == true }
-        firstDay("last", "Last chair", "A run after 3:45 pm", { 0.0 }) { d -> d.summary.runs.lastOrNull()?.let { hour(it.endMs) >= 15.75 } == true }
+            (areas.size / 3.0).coerceAtMost(1.0), third?.let { a -> sorted.first { it.area == a }.zone })
+        fun hour(d: DayRecord, ms: Long) = Instant.ofEpochMilli(ms).atZone(d.zone ?: zone).let { it.hour + it.minute / 60.0 }
+        firstDay("early", "Early bird", "First run before 9:00", { 0.0 }) { d -> d.summary.runs.firstOrNull()?.let { hour(d, it.startMs) < 9.0 } == true }
+        firstDay("last", "Last chair", "A run after 3:45 pm", { 0.0 }) { d -> d.summary.runs.lastOrNull()?.let { hour(d, it.endMs) >= 15.75 } == true }
         firstDay("powder", "Powder day", "Ski a day with 6 in (15 cm) of new snow", { 0.0 }) { d ->
             (conditions[d.id]?.newSnowCm ?: 0.0) >= 15.0
         }

@@ -223,7 +223,8 @@ fun SpeedSpread(s: SessionSummary, units: Units) {
 
 @Composable
 fun VerticalByHour(s: SessionSummary, units: Units) {
-    val bars = remember(s) { Insights.verticalByHour(s) }
+    val zone = LocalDayZone.current ?: java.time.ZoneId.systemDefault()
+    val bars = remember(s, zone) { Insights.verticalByHour(s, zone) }
     if (bars.isEmpty()) return
     ChartCard("Vertical by hour") {
         BarChart(bars.map { it.y }, bars.map { hourLabel(it.x.toInt()) }, Palette.good, { units.altShort(it) })

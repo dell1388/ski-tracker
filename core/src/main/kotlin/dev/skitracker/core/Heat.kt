@@ -27,6 +27,8 @@ class HeatGrid private constructor(
         val avgSpeedMps: Double get() = if (runs > 0) speedSum / runs else 0.0
         var topSpeedMps = 0.0; internal set
         var lastMs = 0L; internal set
+        /** The time zone of [lastMs]; null if not known. */
+        var zone: java.time.ZoneId? = null; internal set
         /** Trail name from the latest run that has one. */
         var trail: String? = null; internal set
         // The run being added.
@@ -101,8 +103,13 @@ class HeatGrid private constructor(
 
         fun of(days: List<DayRecord>, cellM: Double = CELL_M): HeatGrid? {
             var s = 90.0; var n = -90.0; var w = 180.0; var e = -180.0
-            for (d in days) for (leg in d.summary.runs) for (p in Insights.legPoints(d.summary, leg)) {
-                s = min(s, p.lat); n = max(n, p.lat); w = min(w, p.lon); e = max(e, p.lon)
+            for (d in days) {
+                if (d.digest != null) {
+                    val b = d.digest.box ?: continue
+                    s = min(s, b.south); n = max(n, b.north); w = min(w, b.west); e = max(e, b.east)
+                } else for (leg in d.summary.runs) for (p in Insights.legPoints(d.summary, leg)) {
+                    s = min(s, p.lat); n = max(n, p.lat); w = min(w, p.lon); e = max(e, p.lon)
+                }
             }
             if (n < s) return null
             val ky = 111_320.0; val kx = ky * cos(Math.toRadians((s + n) / 2)).coerceAtLeast(0.05)
@@ -118,7 +125,7 @@ class HeatGrid private constructor(
             val touched = ArrayList<Cell>()
             val r = max(REACH_M / cell, 0.75)
             for (d in days.sortedBy { it.summary.startMs }) {
-                val sum = d.summary
+                val sum = d.withTrack() // one day at a time
                 for ((li, leg) in sum.legs.withIndex()) {
                     if (leg.type != LegType.RUN) continue
                     val names = d.trails?.getOrNull(li)?.segments.orEmpty().filter { !it.name.startsWith("Unnamed") }
@@ -157,7 +164,7 @@ class HeatGrid private constructor(
                         since = len - (at - step)
                     }
                     for (c in touched) {
-                        c.runs++; c.speedSum += c.sum / c.n; c.lastMs = leg.startMs
+                        c.runs++; c.speedSum += c.sum / c.n; c.lastMs = leg.startMs; c.zone = d.zone
                         if (c.name != null) c.trail = c.name
                         c.n = 0; c.sum = 0.0; c.name = null
                     }
@@ -233,7 +240,7 @@ object Mountains {
         class G(val name: String?, val lat: Double, val lon: Double) { val days = ArrayList<DayRecord>() }
         val out = ArrayList<G>()
         for (d in days.sortedBy { it.area == null }) {
-            val first = d.summary.runs.firstOrNull()?.let { Insights.legPoints(d.summary, it).firstOrNull() } ?: continue
+            val first = (if (d.digest != null) d.digest.first else d.summary.runs.firstOrNull()?.let { Insights.legPoints(d.summary, it).firstOrNull() }?.let { LiftPoint(it.lat, it.lon) }) ?: continue
             val g = if (d.area != null) out.firstOrNull { it.name == d.area }
             else out.minByOrNull { Geo.distanceM(it.lat, it.lon, first.lat, first.lon) }?.takeIf { Geo.distanceM(it.lat, it.lon, first.lat, first.lon) <= NEAR_M }
             (g ?: G(d.area, first.lat, first.lon).also { out += it }).days += d

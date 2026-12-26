@@ -28,14 +28,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.skitracker.core.DayRecord
 import dev.skitracker.core.RunRef
 import dev.skitracker.core.Season
 import dev.skitracker.core.SeasonSummary
 import dev.skitracker.core.TrailHistory
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
-private fun day(ms: Long) = SessionStore.shortDay(ms)
+private fun day(d: DayRecord) = SessionStore.shortDay(d.summary.startMs, d.zone)
+private fun day(r: RunRef) = SessionStore.shortDay(r.dayStartMs, r.zone)
 
 @Composable
 internal fun SeasonScreen(
@@ -47,8 +50,16 @@ internal fun SeasonScreen(
 ) {
     val ctx = LocalContext.current
     // Trail names come from each day's cached OpenStreetMap data (fetched when the day is opened).
+    var loading by remember { mutableStateOf("Loading…") }
     val seasons by produceState<List<SeasonSummary>?>(null) {
-        value = withContext(Dispatchers.IO) { Season.bySeason(SessionStore.list(ctx).map { PisteRepo.day(ctx, it) }) }
+        value = withContext(Dispatchers.IO) {
+            val ids = SessionStore.list(ctx)
+            Season.bySeason(ids.mapIndexed { i, id ->
+                ensureActive()
+                if (i > 0 && ids.size > 5) loading = "Loading day ${i + 1} of ${ids.size}…"
+                SessionStore.record(ctx, id)
+            })
+        }
     }
     var pick by remember { mutableStateOf(0) }
     var openTrail by remember { mutableStateOf<String?>(null) }
@@ -64,7 +75,7 @@ internal fun SeasonScreen(
         Text("Season", fontSize = 24.sp, fontWeight = FontWeight.Bold)
     }
     when {
-        list == null -> Text("Loading…", color = Color.Gray)
+        list == null -> Text(loading, color = Color.Gray)
         list.isEmpty() -> Text("No days recorded yet.", color = Color.Gray)
         else -> {
             val s = list[pick.coerceIn(0, list.size - 1)]
@@ -101,7 +112,7 @@ internal fun SeasonScreen(
                 if (s.days.size > 1) item {
                     ChartCard("Vertical by day") {
                         BarChart(
-                            s.days.map { it.summary.totalVerticalM }, s.days.map { day(it.summary.startMs) },
+                            s.days.map { it.summary.totalVerticalM }, s.days.map { day(it) },
                             Palette.run, { units.altShort(it) },
                             highlight = s.days.indexOf(s.bestDay),
                         )
@@ -110,7 +121,7 @@ internal fun SeasonScreen(
                 if (s.days.size > 1) item {
                     ChartCard("Top speed by day", units.speedUnit) {
                         val tops = s.days.map { it.summary.topSpeedMps }
-                        BarChart(tops, s.days.map { day(it.summary.startMs) }, Palette.warn, { units.speedShort(it) },
+                        BarChart(tops, s.days.map { day(it) }, Palette.warn, { units.speedShort(it) },
                             highlight = tops.indexOf(tops.max()))
                     }
                 }
@@ -183,7 +194,7 @@ internal fun SeasonScreen(
                         Card(Modifier.fillMaxWidth().clickable { onOpenDay(d.id) }) {
                             Column(Modifier.padding(12.dp)) {
                                 Text("Biggest day · ${units.alt(d.summary.totalVerticalM)}", fontWeight = FontWeight.SemiBold)
-                                Text("${SessionStore.title(d.summary.startMs)} · ${d.summary.runCount} runs", color = Color.Gray, fontSize = 14.sp)
+                                Text("${SessionStore.title(d.summary.startMs, d.zone)} · ${d.summary.runCount} runs", color = Color.Gray, fontSize = 14.sp)
                             }
                         }
                     }
@@ -214,7 +225,7 @@ private fun RunRow(title: String, r: RunRef, onOpenDay: (String) -> Unit) {
     Card(Modifier.fillMaxWidth().clickable { onOpenDay(r.dayId) }) {
         Column(Modifier.padding(12.dp)) {
             Text(title, fontWeight = FontWeight.SemiBold)
-            Text("${r.trail ?: "Run ${r.runNo}"} · ${day(r.dayStartMs)}", color = Color.Gray, fontSize = 14.sp)
+            Text("${r.trail ?: "Run ${r.runNo}"} · ${day(r)}", color = Color.Gray, fontSize = 14.sp)
         }
     }
 }
@@ -236,7 +247,7 @@ private fun TrailCard(t: TrailHistory, units: Units, expanded: Boolean, onToggle
                 if (t.runs.size > 1) {
                     Text("Time down, each run", color = Palette.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
                     BarChart(
-                        t.runs.map { it.leg.durationS / 60 }, t.runs.map { day(it.dayStartMs) }, Palette.run,
+                        t.runs.map { it.leg.durationS / 60 }, t.runs.map { day(it) }, Palette.run,
                         { String.format("%.1f", it) }, highlight = t.runs.indexOf(t.quickestDescent), height = 110,
                     )
                 }
@@ -246,7 +257,7 @@ private fun TrailCard(t: TrailHistory, units: Units, expanded: Boolean, onToggle
                         if (r === t.quickestDescent) add("quickest")
                     }
                     Text(
-                        "${day(r.dayStartMs)} run ${r.runNo}: ${Units.duration(r.leg.durationS)} · top ${units.speed(r.leg.maxSpeedMps)} · avg ${units.speed(r.leg.avgSpeedMps)}" +
+                        "${day(r)} run ${r.runNo}: ${Units.duration(r.leg.durationS)} · top ${units.speed(r.leg.maxSpeedMps)} · avg ${units.speed(r.leg.avgSpeedMps)}" +
                             if (marks.isNotEmpty()) "  ★ ${marks.joinToString()}" else "",
                         fontSize = 14.sp,
                         modifier = Modifier.padding(top = 4.dp),

@@ -34,9 +34,6 @@ import dev.skitracker.core.RunFilter
 import dev.skitracker.core.RunItem
 import dev.skitracker.core.RunSort
 import dev.skitracker.core.TrailBest
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.roundToInt
 
 /** Sort, filter and view choices for a list of runs. */
@@ -141,8 +138,7 @@ private fun ChipRow(content: @Composable () -> Unit) {
     ) { content() }
 }
 
-private val shortDay = SimpleDateFormat("MMM d", Locale.getDefault())
-internal fun runDay(ms: Long): String = shortDay.format(Date(ms))
+internal fun runDay(r: RunItem): String = SessionStore.shortDay(r.dayStartMs, r.zone)
 
 private fun bestText(b: Set<TrailBest>?) = if (b.isNullOrEmpty()) "" else "  ★ " + b.joinToString { it.label.lowercase() }
 
@@ -155,7 +151,7 @@ internal fun RunCard(r: RunItem, units: Units, bests: Set<TrailBest>?, withDay: 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (r.grade != Grade.UNRATED || r.trail != null) Text("● ", color = gradeColor(r.grade))
                 Text(
-                    (if (withDay) "${runDay(r.dayStartMs)} · " else "") + "Run ${r.no}" + (r.trailLabel?.let { " · $it" } ?: ""),
+                    (if (withDay) "${runDay(r)} · " else "") + "Run ${r.no}" + (r.trailLabel?.let { " · $it" } ?: ""),
                     fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -215,7 +211,7 @@ internal fun RunTable(
             for (r in runs) {
                 val leg = r.leg
                 val cells = listOf(
-                    if (withDay) "${runDay(r.dayStartMs)} ${r.no}" else "${r.no}",
+                    if (withDay) "${runDay(r)} ${r.no}" else "${r.no}",
                     (r.trailLabel ?: "–") + (if (bests[r].isNullOrEmpty()) "" else " ★"),
                     units.altShort(leg.verticalM),
                     units.speedShort(leg.maxSpeedMps),
