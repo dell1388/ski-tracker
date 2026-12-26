@@ -8,7 +8,7 @@ own_() { adb shell "chown -R \$(stat -c %u:%g /data/data/$P/files) $S; restoreco
 open_() { adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 4; }
 start() { open_; adb shell am start-foreground-service -n $P/.TrackingService >/dev/null; sleep 2; }
 look() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; T=$(sh_ cat /sdcard/ui.xml | grep -oE '(text|content-desc)="[^"]+"' | cut -d'"' -f2 | tr '\n' '|'); echo "[$1] $T" | cut -c1-700; }
-tap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]+\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $XY; [ -n "$4" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )) || echo "(no '$1' to tap)"; sleep 2; }
+tap() { adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1; XY=$(sh_ cat /sdcard/ui.xml | grep -oE "(text|content-desc)=\"$1\"[^>]*bounds=\"[^\"]+\"" | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $XY; [ -n "$4" ] && { adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); echo "(tapped $1 $2 $3 $4, $(sh_ dumpsys window | grep mCurrentFocus | head -1))"; } || echo "(nothing to tap)"; sleep 3; }
 crash() { adb logcat -d -b crash | grep -E "$P|Exception|Error|at dev" | head -${1:-8} | cut -c1-220; adb logcat -b crash -c; }
 alive() { [ -n "$(pid)" ] && echo "app: running" || echo "app: DEAD"; }
 seed() { # seed <hz> <how many> : days going back from yesterday
@@ -23,6 +23,7 @@ X
 
 timeout 300 adb wait-for-device; timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'
 adb root; sleep 3; adb wait-for-device; adb shell settings put global hide_error_dialogs 1; sleep 8; adb shell input keyevent 82
+sleep 20; adb shell input keyevent 224; adb shell wm dismiss-keyguard; adb shell input keyevent 3
 adb shell settings put system accelerometer_rotation 0; adb shell svc power stayon true; adb shell locksettings set-disabled true 2>/dev/null
 adb install kit/app.apk; grant; adb shell "mkdir -p $S"; own_ 2>/dev/null
 ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10)) 39.60$((RANDOM%10)) $((3000-i%500)) >/dev/null 2>&1; adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; sleep 0.4; done ) & FEED=$!
@@ -68,9 +69,9 @@ for k in 1 2 3 4; do echo "$T" | grep -q 'Edit segments' && break; adb shell inp
 adb shell settings put system user_rotation 1; sleep 5; look "sideways" | cut -c1-250; adb shell settings put system user_rotation 0; sleep 4; look "upright again" | cut -c1-250
 say "6. Android's own backup"
 adb shell bmgr enable true; adb shell bmgr transport com.android.localtransport/.LocalTransport; adb shell settings put secure backup_local_transport_parameters 'is_encrypted=true' 
-adb shell am force-stop $P; echo "one day without raw log: $(sh_ du -sk /data/data/$P/files | cut -f1) kB"; sh_ bmgr backupnow $P | tail -3
-seed 1 5; echo "5 days without raw log: $(sh_ du -sk /data/data/$P/files | cut -f1) kB"; sh_ bmgr backupnow $P | tail -3
-seed 1 1; adb shell "dd if=/dev/urandom of=\$(ls -d $S/*)/raw.bin.gz bs=1048576 count=30 2>/dev/null"; own_; echo "one day with a 30 MB raw log:"; sh_ bmgr backupnow $P | tail -3; adb logcat -d | grep -iE 'quota' | tail -4 | cut -c1-200
+adb shell input keyevent 3; sleep 3; echo "one day without raw log: $(sh_ du -sk /data/data/$P/files | cut -f1) kB"; sh_ bmgr backupnow $P | tail -3
+seed 1 5; open_; adb shell input keyevent 3; sleep 3; echo "5 days without raw log: $(sh_ du -sk /data/data/$P/files | cut -f1) kB"; sh_ bmgr backupnow $P | tail -3
+seed 1 1; adb shell "dd if=/dev/urandom of=\$(ls -d $S/*)/raw.bin.gz bs=1048576 count=30 2>/dev/null"; own_; open_; adb shell input keyevent 3; sleep 3; echo "one day with a 30 MB raw log:"; sh_ bmgr backupnow $P | tail -3; adb logcat -d | grep -iE 'quota' | tail -4 | cut -c1-200
 say "7. exporting and the raw switch while recording"
 prefs ''; start; sleep 14; look rec | cut -c1-400; tap Settings; adb shell input swipe 500 1500 500 900 300; sleep 1; look settings | cut -c1-500
 adb shell uiautomator dump /sdcard/ui.xml >/dev/null; B=$(sh_ cat /sdcard/ui.xml | tr '>' '\n' | grep 'checkable="true"' | head -1 | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); set -- $B; adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; sh_ cat /data/data/$P/shared_prefs/settings.xml | grep raw; tap Record; sleep 15; look "after switching raw on" | cut -c1-400; sh_ "ls $S/*/*.gz $S/*/part-*/*.gz" ;;
