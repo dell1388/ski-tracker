@@ -74,6 +74,8 @@ data class SessionSummary(
 
     val runCount: Int get() = runs.size
     val liftCount: Int get() = lifts.size
+    /** When the day's first lift ride began, not the line before it; null without a lift. */
+    val firstLiftMs: Long? get() = lifts.minOfOrNull { it.startMs }
     val totalVerticalM: Double get() = runs.sumOf { it.verticalM }
     val liftVerticalM: Double get() = lifts.sumOf { it.verticalM }
     val runDistanceM: Double get() = runs.sumOf { it.distanceM }

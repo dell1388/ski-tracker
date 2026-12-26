@@ -146,12 +146,13 @@ private fun Detail(
                     "Vertical" to units.alt(s.totalVerticalM),
                     "Top speed" to units.speed(s.topSpeedMps),
                     "Avg speed" to units.speed(s.avgRunSpeedMps),
-                    "Distance" to units.dist(s.runDistanceM),
                     "Lifts" to "${s.liftCount}",
+                    "First lift" to (s.firstLiftMs?.let { dayClock(it) } ?: "–"),
                     "Peak" to units.alt(s.maxAltM),
                     "Base" to units.alt(s.minAltM),
                     "Jumps" to "${s.jumpCount}",
                     "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
+                    "Distance" to units.dist(s.runDistanceM),
                 ),
             )
         }
