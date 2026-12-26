@@ -22,13 +22,15 @@ class DayDigest(
     val box: Overpass.BBox?,
     /** Where the day's first run began. */
     val first: LiftPoint?,
+    /** Trips down each trail and up each lift, in order. */
+    val passes: List<Pass>,
     private val points: () -> List<TrackPoint>,
 ) {
     /** Every point of every run, in order, as recorded. Reads from storage. */
     fun track(): List<TrackPoint> = points()
 
     companion object {
-        private const val MAGIC = 0x46424431 // "FBD1"
+        private const val MAGIC = 0x46424432 // "FBD2"
 
         /** Works the digest out of a whole day. [points] fetches its points again when asked; without it they stay in memory. */
         fun of(d: DayRecord, points: (() -> List<TrackPoint>)? = null): DayRecord {
@@ -50,7 +52,7 @@ class DayDigest(
         private fun slim(d: DayRecord, s: SessionSummary, extras: List<RunExtras>, track: List<TrackPoint>, points: () -> List<TrackPoint>): DayRecord {
             val box = if (track.isEmpty()) null else Overpass.BBox(track.minOf { it.lat }, track.minOf { it.lon }, track.maxOf { it.lat }, track.maxOf { it.lon })
             val first = s.runs.firstOrNull()?.let { r -> track.firstOrNull { it.tMs >= r.startMs } }?.let { LiftPoint(it.lat, it.lon) }
-            return DayRecord(d.id, light(s), d.trails, d.area, d.zone, DayDigest(extras, box, first, points))
+            return DayRecord(d.id, light(s), d.trails, d.area, d.zone, DayDigest(extras, box, first, Averages.passes(d), points))
         }
 
         /** [s] without its track, its segments worked out while the track is there. */
@@ -95,6 +97,11 @@ class DayDigest(
                 dg.box?.let { writeDouble(it.south); writeDouble(it.west); writeDouble(it.north); writeDouble(it.east) }
                 writeBoolean(dg.first != null)
                 dg.first?.let { writeDouble(it.lat); writeDouble(it.lon) }
+                writeInt(dg.passes.size)
+                for (p in dg.passes) {
+                    writeByte(p.kind.ordinal); text(p.name); text(p.detail); writeInt(p.no); writeLong(p.startMs)
+                    for (v in listOf(p.timeS, p.distanceM, p.movingS, p.topSpeedMps, p.heightM, p.midAltM, p.waitS)) writeDouble(v)
+                }
             }
             val tmp = File(f.path + ".tmp")
             try {
@@ -143,8 +150,14 @@ class DayDigest(
                 val extras = List(i.count()) { RunExtras(i.readDouble(), i.readInt(), i.readDouble()) }
                 val box = if (i.readBoolean()) Overpass.BBox(i.readDouble(), i.readDouble(), i.readDouble(), i.readDouble()) else null
                 val first = if (i.readBoolean()) LiftPoint(i.readDouble(), i.readDouble()) else null
+                val passes = List(i.count()) {
+                    val kind = PisteKind.entries[i.readByte().toInt()]
+                    val name = i.text()!!; val detail = i.text(); val no = i.readInt(); val at = i.readLong()
+                    val v = DoubleArray(7) { i.readDouble() }
+                    Pass(kind, name, detail, no, at, v[0], v[1], v[2], v[3], v[4], v[5], v[6])
+                }
                 val s = SessionSummary(start, end, legs, emptyList(), source, pauses = pauses, spans = spans)
-                DayRecord(id, s, trails, area, null, DayDigest(extras, box, first) { points(f, start) ?: whole() })
+                DayRecord(id, s, trails, area, null, DayDigest(extras, box, first, passes) { points(f, start) ?: whole() })
             }
         }.getOrNull()
 

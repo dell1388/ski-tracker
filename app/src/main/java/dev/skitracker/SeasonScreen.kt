@@ -70,6 +70,11 @@ internal fun SeasonScreen(
         SeasonRuns(list[pick.coerceIn(0, list.size - 1)], units, runs, onOpenRun)
         return
     }
+    if (runs.averages.open && !list.isNullOrEmpty()) {
+        BackHandler { runs.averages.open = false }
+        SeasonAverages(list[pick.coerceIn(0, list.size - 1)], units, runs.averages)
+        return
+    }
     Row(verticalAlignment = Alignment.CenterVertically) {
         if (onBack != null) TextButton(onClick = onBack) { Text("← Back") }
         Text("Season", fontSize = 24.sp, fontWeight = FontWeight.Bold)
@@ -107,6 +112,14 @@ internal fun SeasonScreen(
                         dev.skitracker.core.Activity.entries.associateWith { a -> per.sumOf { it[a] ?: 0.0 } }
                     }
                     TimeSplit(totals)
+                }
+                item {
+                    Card(Modifier.fillMaxWidth().clickable { runs.averages.open = true }) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("Trail and lift averages →", fontWeight = FontWeight.SemiBold)
+                            Text("Your average time and speed on each one", color = Color.Gray, fontSize = 14.sp)
+                        }
+                    }
                 }
 
                 if (s.days.size > 1) item {
@@ -204,6 +217,9 @@ internal fun SeasonScreen(
                 items(s.topBySpeed()) { r -> RunRow(units.speed(r.leg.maxSpeedMps), r, onOpenDay) }
 
                 item { Header("Trails") }
+                if (s.trails.isNotEmpty()) item {
+                    Text("Whole runs, by the trail they were mostly on", color = Color.Gray, fontSize = 14.sp)
+                }
                 if (s.trails.isEmpty()) item {
                     Text("Open a day once with a connection to fetch its trail names.", color = Color.Gray, fontSize = 14.sp)
                 }
@@ -268,11 +284,12 @@ private fun TrailCard(t: TrailHistory, units: Units, expanded: Boolean, onToggle
     }
 }
 
-/** Open state and choices for the season-wide run list. */
+/** Open state and choices for the season-wide run list, and the averages page beside it. */
 @androidx.compose.runtime.Stable
 class SeasonRunsState {
     var open by mutableStateOf(false)
     val list = RunListState()
+    val averages = AveragesState()
 }
 
 /** Every run of the season: sort, filter (grade, trail, jumps, area, date, trail bests). */
