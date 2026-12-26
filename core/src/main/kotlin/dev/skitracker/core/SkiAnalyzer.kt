@@ -61,6 +61,7 @@ object SkiAnalyzer {
         return SessionSummary(
             fixes.first().tMs, fixes.last().tMs, legs, track, source,
             TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion), airs = jumps,
+            falls = WipeoutDetector.detect(motion, track, legs.filter { it.type == LegType.RUN }),
         )
     }
 

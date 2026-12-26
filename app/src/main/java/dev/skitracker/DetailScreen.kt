@@ -153,6 +153,7 @@ private fun Detail(
                     "Jumps" to "${s.jumpCount}",
                     "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
                     "Distance" to units.dist(s.runDistanceM),
+                    "Wipeouts" to wipeoutCount(s),
                 ),
             )
         }
@@ -167,6 +168,7 @@ private fun Detail(
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
+        if (s.wipeouts.isNotEmpty()) item { WipeoutsCard(s, rec.trails, units) { openRun = it } }
         item { DayReplay(id, s, rec.trails, units) }
         item { SpeedOverDay(s, units, graphs) }
         item { RunComparison(s, runs, units) }

@@ -77,7 +77,7 @@ class ImuSim(
         val fb = mulT(r, f)
         val us = nowMs * 1000
         imu += RawLog.Vec(RawLog.GYRO, us + 3000, (w[0] + bias[0] + 0.01 * gauss()).toFloat(), (w[1] + bias[1] + 0.01 * gauss()).toFloat(), (w[2] + bias[2] + 0.01 * gauss()).toFloat())
-        val knock = if (chatter > 0.1 && rnd.nextDouble() < 0.002) 4 * g else 0.0
+        val knock = (if (chatter > 0.1 && rnd.nextDouble() < 0.002) 4 * g else 0.0) + (if (joltSteps-- > 0) joltG * g else 0.0)
         val s = chatter * g
         imu += RawLog.Vec(RawLog.ACCEL, us + 5000, (fb[0] + s * gauss() + knock).toFloat(), (fb[1] + s * gauss()).toFloat(), (fb[2] + s * gauss()).toFloat())
 
@@ -119,19 +119,21 @@ class ImuSim(
             turns += tt
             side = -side
         }
+        // Out of the last turn from where it pointed, not from where the first one began: that would be a blow.
+        psi = fall - side * a
         easeTo(fall, speed, pitchDeg, 1.5)
-        psi = fall
     }
 
     private fun easeTo(target: Double, speed: Double, pitch: Double, s: Double) {
         val from = psi
         val v0 = hypot(vx, vy)
+        val down0 = -vz
         val steps = (s / dt).toInt()
         for (i in 0 until steps) {
             val u = (i + 1.0) / steps
             val e = u * u * (3 - 2 * u)
             val h = from + (target - from) * e
-            step(h, h, v0 + (speed - v0) * e, speed * sin(Math.toRadians(pitch)) * e, Math.toRadians(35.0), chatterG)
+            step(h, h, v0 + (speed - v0) * e, down0 + (speed * sin(Math.toRadians(pitch)) - down0) * e, Math.toRadians(35.0), chatterG)
         }
         psi = target
     }
@@ -155,6 +157,35 @@ class ImuSim(
     fun stand(seconds: Double) {
         easeTo(psi, 0.0, 0.0, 1.0)
         repeat((seconds / dt).toInt()) { step(psi, psi + 0.3 * sin(it * dt * 0.5), 0.0, 0.0, 0.1, 0.02) }
+    }
+
+    private var joltSteps = 0
+    private var joltG = 0.0
+    /** A blow of about [g] lasting [ms], on top of whatever happens next. */
+    fun jolt(g: Double, ms: Int = 100) { joltG = g; joltSteps = ms / 20 }
+
+    /** Hits the snow with [g], slides to a halt in [slideS] while rolling about, then lies there for [downS]. */
+    fun fall(g: Double, slideS: Double = 2.5, downS: Double = 20.0, pitchDeg: Double = 12.0) {
+        jolt(g)
+        val v0 = hypot(vx, vy)
+        val steps = (slideS / dt).toInt()
+        for (i in 0 until steps) {
+            if (i == steps / 2) jolt(g * 0.6)
+            val v = v0 * (1 - (i + 1.0) / steps)
+            step(psi, psi + 2.5 * sin(i * dt * 2), v, v * sin(Math.toRadians(pitchDeg)), Math.toRadians(35.0) + 1.2 * i / steps, chatterG)
+        }
+        repeat((downS / dt).toInt()) { step(psi, psi + 0.4 * sin(it * dt * 0.6), 0.0, 0.0, 1.4, 0.08) }
+    }
+
+    /** An ordinary stop: skis across, [seconds] of scraping, then standing for [standS]. */
+    fun stop(seconds: Double, scrapeG: Double = 0.6, standS: Double = 20.0, pitchDeg: Double = 12.0) {
+        val v0 = hypot(vx, vy)
+        val steps = (seconds / dt).toInt()
+        for (i in 0 until steps) {
+            val v = v0 * (1 - (i + 1.0) / steps)
+            step(psi, psi + minOf(1.4, 4.0 * i / steps), v, v * sin(Math.toRadians(pitchDeg)), Math.toRadians(35.0), scrapeG)
+        }
+        repeat((standS / dt).toInt()) { step(psi, psi + 0.3 * sin(it * dt * 0.5), 0.0, 0.0, 0.1, 0.02) }
     }
 
     /** Chairlift: steady climb, swinging, tower bumps. */
