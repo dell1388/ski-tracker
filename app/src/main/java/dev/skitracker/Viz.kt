@@ -263,7 +263,7 @@ fun SpeedSpread(s: SessionSummary, units: Units) {
 private fun roundUp(v: Double): Double {
     var ten = 1e-3
     while (ten * 10 < v) ten *= 10
-    return listOf(1, 2, 4, 6, 8, 10).first { it * ten >= v || it == 10 } * ten
+    return listOf(1, 2, 3, 4, 5, 6, 8, 10).first { it * ten >= v || it == 10 } * ten
 }
 
 /** 0.5, 1 or 12: no more decimals than needed. */

@@ -30,6 +30,8 @@ class SpeedShots {
         rule.waitUntil(60_000) { rule.onAllNodesWithTag("altitude").fetchSemanticsNodes().isNotEmpty() }
         val list = rule.onAllNodes(hasScrollToNodeAction())[0]
         list.performScrollToNode(hasText("AFTER")); shot(name)
+        list.performScrollToNode(hasText("ONE RUN")); rule.waitForIdle()
+        repeat(3) { i -> list.performTouchInput { swipeDown(startY = centerY, endY = centerY + 350, durationMillis = 1500) }; shot("$name-up$i") }
     }
 
     @Test fun mph() = day("mph", true, 0)
