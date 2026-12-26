@@ -131,11 +131,17 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             ACTION_KEEP_GOING -> handler.post { if (recording) keepGoing() else stopIfIdle() }
             // No intent: Android brought the recorder back after the app was killed.
             null, ACTION_RESUME -> if (!recording && !stopping) resume(byAndroid = intent == null)
-            else -> if (stopping) startAgain = true else if (!recording) startRecording()
+            else -> if (stopping) {
+                startAgain = true
+                // Android ends an app that is started this way and doesn't show a notification at once.
+                runCatching { ServiceCompat.startForeground(this, NOTIF_ID, notification("Saving what came before…", stoppable = false), fgType) }
+            } else if (!recording) startRecording()
         }
         // Killed while recording: come back.
         return if (recording) START_STICKY else START_NOT_STICKY
     }
+
+    private val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
 
     private fun stopIfIdle() { if (!recording && !stopping) stopSelf() }
 
@@ -162,9 +168,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             stopSelf()
             return
         }
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
-            ServiceCompat.startForeground(this, NOTIF_ID, notification("Starting…"), type)
+            ServiceCompat.startForeground(this, NOTIF_ID, notification("Starting…"), fgType)
         } catch (e: RuntimeException) {
             // Android won't have it from the background: say so instead of dying again.
             if (after == null) throw e
