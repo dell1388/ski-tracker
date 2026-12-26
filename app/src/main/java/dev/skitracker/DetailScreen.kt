@@ -174,6 +174,7 @@ private fun Detail(
         item { RunComparison(s, runs, units) }
         item { SpeedSpread(s, units) }
         item { VerticalByHour(s, units) }
+        item { DayAverages(rec, units) }
         if (s.hasMotion) {
             item { TurnsCard(s, units) }
             item { FatigueCard(s) }
