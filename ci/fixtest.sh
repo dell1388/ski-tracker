@@ -145,7 +145,9 @@ say "backup made by 0.21.0, restored by this version"
 adb uninstall $P >/dev/null; adb install kit/old.apk >/dev/null; grant; adb shell "mkdir -p $S"; own_; seed 1 1; open_; adb shell input keyevent 3; sleep 2; sh_ bmgr backupnow $P | tail -2; adb uninstall $P >/dev/null; adb install kit/new.apk >/dev/null; sleep 5; [ -z "$(sh_ "ls $S")" ] && sh_ bmgr restore $TOK $P; sleep 6; sh_ "ls $S/*"; yes_ "[ -n \"\$(sh_ ls $S/*/gps.csv)\" ]" "old backup still restores"; crash ;;
 raws)
 say "12. raw logs"
-feed; prefs "$RAWON"; start; sleep 45; stop; start; sleep 20; stop; kill $FEED
+feed; prefs "$RAWON"; start; sleep 45; stop; start; sleep 20; stop; kill $FEED; sleep 3
+sys() { adb logcat -d -b crash,main,system | grep -E 'IN SYSTEM PROCESS|WATCHDOG|init *: .*(zygote|system_server|surfaceflinger)|Fatal signal' -A20 | head -60 | cut -c1-200; }
+echo "system_server $(sh_ pidof system_server)"; sys
 say "10. two recordings in the same minute"
 sh_ "ls $S/* $D"; open_; tap Days; adb shell input tap 500 450; sleep 5; down_to 'Export raw log' 20; look bottom 100000 | grep -o 'Export raw log[^|]*'; adb shell uiautomator dump /sdcard/ui.xml >/dev/null; LB=$(sh_ cat /sdcard/ui.xml | grep -oE 'Export raw log[^"]*' | head -1 | sed 's/[()]/\\&/g'); tap "$LB"; sleep 3; sh_ "ls -l /data/data/$P/cache/exports"; ok "$(sh_ "ls /data/data/$P/cache/exports | wc -l")" 2 "both files are exported"; ok "$(sh_ "sha256sum /data/data/$P/cache/exports/* | cut -d' ' -f1 | sort -u | wc -l")" 2 "and they differ"
 adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 2; open_
@@ -160,6 +162,12 @@ python3 -I ci/drive.py & DRV=$!; for k in $(seq 34); do sleep 20; N=$(notes | gr
 yes_ "[ -n \"\$N\" ]" "asks on the drive home"; open_; look page 700; yes_ "has 'Still skiing' && has 'End day at'" "record page asks too"
 yes_ "alive" "still recording meanwhile"; TE=$(echo "$T" | grep -oE 'End day at [0-9:]+ [AP]M' | head -1); echo "$TE; into the car at $(cat car.txt 2>/dev/null)"
 L=$(lines gps.csv); tap "$TE"; sleep 5; kill $DRV; sh_ "cat $S/*/edits.txt"; echo; yes_ "sh_ cat $S/*/edits.txt | grep -q '^trim'" "ended there by a trim"; yes_ "! sh_ dumpsys activity services $P | grep -q isForeground=true" "and stopped"; yes_ "[ $(lines gps.csv) -ge $L ]" "the recording itself is whole"; look after 400; crash ;;
+pics)
+shot() { adb exec-out screencap -p > s.png; convert s.png -resize 38% -quality 55 s.jpg; echo "PIC $1 $(base64 -w0 s.jpg)"; }
+seed 1 6 2; prefs "$RAWON"; start; sleep 14; adb shell am force-stop $P; sleep 2; open_; sleep 4; shot cut
+tap 'Go on recording'; sleep 3; adb shell cmd location set-location-enabled false; sleep 14; shot locationoff; adb shell cmd statusbar expand-notifications; sleep 2; shot notifications; adb shell cmd statusbar collapse; sleep 1; adb shell cmd location set-location-enabled true; stop; open_
+tap Settings; sleep 2; shot settings; down_to 'Raw logs in the app' 4; adb shell input swipe 500 1300 500 900 300; tap 'Free up space'; sleep 5; shot freeup; tap Cancel
+tap Season; season_wait; shot season; for k in 1 2 3 4; do adb shell input swipe 500 1700 500 500 250; sleep 2; done; sleep 10; shot heat; tap Record; sleep 2; shot record; crash ;;
 update)
 say "update from 0.21.0"
 adb install kit/old.apk; grant; adb shell "mkdir -p $S"; own_; feed; prefs "$RAWON"; seed 1 4; start; sleep 40; stop; start; sleep 25; adb shell input keyevent 3; adb shell kill -9 $(pid); sleep 5; open_; sleep 2
@@ -173,4 +181,4 @@ for k in 1 2 3; do adb shell input keyevent 4 >/dev/null; done; open_; tap Seaso
 start; sleep 20; stop; ok "$(sh_ "ls $S | wc -l")" 5 "recording again adds to today"; crash
 yes_ "sh_ cat /data/data/$P/shared_prefs/settings.xml | grep -q raw_log" "settings kept" ;;
 esac
-kill $FEED 2>/dev/null; say "crashes left"; crash 20; echo END
+kill $FEED 2>/dev/null; adb logcat -d -b crash,main,system | grep -E 'IN SYSTEM PROCESS|WATCHDOG|system_server.*(died|crash)|lowmemorykiller.*system_server|init *: .*zygote' -A25 | head -80 | cut -c1-220; say "crashes left"; crash 20; echo END
