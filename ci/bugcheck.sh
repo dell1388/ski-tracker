@@ -30,6 +30,13 @@ adb install kit/app.apk; grant; adb shell "mkdir -p $S"; own_ 2>/dev/null
 echo "heap limit: $(sh_ getprop dalvik.vm.heapgrowthlimit) / $(sh_ getprop dalvik.vm.heapsize)"
 
 case $SC in
+full)
+say "phone completely full while recording"
+prefs '<boolean name="raw_log" value="true" />'; start; sleep 25; X=$(pid)
+F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-20*1024)*1024 )) /data/local/tmp/fill; adb shell "dd if=/dev/zero of=/data/local/tmp/fill2 bs=65536 2>/dev/null"; adb shell "dd if=/dev/zero of=/data/local/tmp/fill3 bs=4096 2>/dev/null"; sh_ df -k /data | tail -1
+for k in $(seq 12); do echo "$((k*20)) s: pid '$(pid)' motion lines $(sh_ "cat $S/*/motion.csv | wc -l") gps $(sh_ "cat $S/*/gps.csv | wc -l")"; [ -z "$(pid)" ] && break; sleep 20; done
+sh_ dumpsys notification --noredact | grep -E 'android.text=' | head -3; adb logcat -d -b crash | grep -A14 "$P" | cut -c1-200 | head -30
+adb shell rm -f /data/local/tmp/fill /data/local/tmp/fill2 /data/local/tmp/fill3; sleep 30; echo "room again: pid '$(pid)' motion lines $(sh_ "cat $S/*/motion.csv | wc -l")"; L=$(sh_ "tail -c 60 $S/*/baro.csv"); echo "end of baro: $L"; sh_ "awk -F, 'NR>2 && \$1-p>3000 {print \"hole of\", (\$1-p)/1000, \"s\"} {p=\$1}' $S/*/motion.csv | head -5" ;;
 misc)
 say "1. the app is killed while recording"
 prefs '<boolean name="raw_log" value="true" />'; start; sleep 25; X=$(pid); echo "recording, pid $X"; sh_ "dumpsys activity services $P" | grep -E 'isForeground|TrackingService' | head -3

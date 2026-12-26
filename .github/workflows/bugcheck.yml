@@ -28,9 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 34, sc: season1 }
-          - { api: 34, sc: season5 }
-          - { api: 34, sc: other }
+          - { api: 34, sc: full }
     env: { API: "${{ matrix.api }}", SC: "${{ matrix.sc }}" }
     steps:
       - uses: actions/checkout@v4
