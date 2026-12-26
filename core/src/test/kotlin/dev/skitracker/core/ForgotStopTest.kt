@@ -53,7 +53,7 @@ class ForgotStopTest {
             assertEquals(1, r.asked.size)
             assertEquals(ForgotStop.Why.DRIVING, a.why)
             assertTrue(at - car < 8 * 60_000, "asked ${(at - car) / 1000} s into the drive")
-            assertTrue(a.sinceMs - car in -5_000..5_000, "day ends ${(a.sinceMs - car) / 1000} s from getting in the car")
+            assertTrue(a.sinceMs - car in -5_000..5_000, "seed $seed map ${lifts != null}: day ends ${(a.sinceMs - car) / 1000} s from getting in the car, asked at ${(at - car) / 1000}")
         }
     }
 

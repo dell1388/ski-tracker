@@ -20,6 +20,8 @@ class ForgotStop(private val cfg: Config = Config()) {
     data class Config(
         /** This far from every known lift is off the mountain. */
         val awayM: Double = 3_000.0,
+        /** Cars are parked no further than this from one. */
+        val parkM: Double = 1_000.0,
         /** With lifts known: this much ground, as the crow flies, over [driveMs]. No run away from all lifts does that. */
         val driveM: Double = 1_500.0,
         val driveMs: Long = 3 * 60_000,
@@ -63,7 +65,8 @@ class ForgotStop(private val cfg: Config = Config()) {
         if (f.accuracyM > cfg.maxAccuracyM) return
         val t = f.tMs
         val known = !lifts.isNullOrEmpty()
-        val near = !known || lifts!!.any { Geo.distanceM(f.lat, f.lon, it.lat, it.lon) <= cfg.awayM }
+        val liftM = if (known) lifts!!.minOf { Geo.distanceM(f.lat, f.lon, it.lat, it.lon) } else 0.0
+        val near = liftM <= cfg.awayM
         if (near) lastNear = t
 
         val a = anchor
@@ -71,7 +74,7 @@ class ForgotStop(private val cfg: Config = Config()) {
 
         if (f.speedMps < cfg.slowMps) { if (slowSince < 0) slowSince = t }
         else {
-            if (slowSince >= 0 && t - slowSince >= cfg.pauseMs) { pauses.addLast(t to near); while (pauses.size > 60) pauses.removeFirst() }
+            if (slowSince >= 0 && t - slowSince >= cfg.pauseMs) { pauses.addLast(t to (liftM <= cfg.parkM)); while (pauses.size > 60) pauses.removeFirst() }
             slowSince = -1
         }
 
@@ -94,7 +97,7 @@ class ForgotStop(private val cfg: Config = Config()) {
         if (t - from.t > overMs + 60_000) return null // a hole in the GPS, not a drive
         if (Geo.distanceM(from.lat, from.lon, f.lat, f.lon) < if (known) cfg.driveM else cfg.blindM) return null
         // They got into the car after the last pause near the lifts; stops further on are traffic.
-        val left = if (known) pauses.lastOrNull { it.second }?.first ?: lastNear else pauses.lastOrNull { it.first <= from.t + 60_000 }?.first ?: from.t
+        val left = if (known) pauses.lastOrNull { it.second }?.first ?: lastNear else pauses.lastOrNull { it.first <= from.t + overMs / 2 }?.first ?: from.t
         return Ask(Why.DRIVING, if (left > 0) left else from.t)
     }
 
