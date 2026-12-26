@@ -256,7 +256,8 @@ private fun Detail(
                 }
             }) { Text(String.format("Export raw log (%s%.1f MB)", if (raw.size > 1) "${raw.size} files, " else "", raw.sumOf { it.length() } / 1e6)) }
         }
-        if (raw.isNotEmpty()) item {
+        // Undoing it needs no raw log: those may have been cleared since.
+        if (!growing && (raw.isNotEmpty() || SessionStore.motionRebuilt(ctx, id))) item {
             var busy by remember(id) { mutableStateOf(false) }
             val rebuilt = remember(id, attempt, busy) { SessionStore.motionRebuilt(ctx, id) }
             OutlinedButton(enabled = !busy, onClick = {
