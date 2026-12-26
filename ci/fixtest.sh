@@ -35,7 +35,7 @@ feed() { ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10))
 boot_; adb shell settings put global hide_error_dialogs 1; sleep 20; adb shell input keyevent 82; adb shell input keyevent 224; adb shell wm dismiss-keyguard; adb shell input keyevent 3
 adb shell settings put system accelerometer_rotation 0; adb shell svc power stayon true; adb shell locksettings set-disabled true >/dev/null 2>&1
 for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 0; done
-[ "$SC" = update ] || { adb install kit/new.apk; grant; adb shell "mkdir -p $S"; own_; }
+[ "$SC" = update ] || [ "$SC" = turns ] || { adb install kit/new.apk; grant; adb shell "mkdir -p $S"; own_; }
 
 case $SC in
 kill)
@@ -179,5 +179,25 @@ open_; tap Days; sleep 15; look; for k in 1 2; do adb shell input swipe 500 1500
 for k in 1 2 3; do adb shell input keyevent 4 >/dev/null; done; open_; tap Season; season_wait; look season 300; ok "$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")" "$H" "still untouched after opening everything"; ok "$(sh_ "sha256sum $D/*")" "$HD" "Download copies too"
 start; sleep 20; stop; ok "$(sh_ "ls $S | wc -l")" 5 "recording again adds to today"; crash
 yes_ "sh_ cat /data/data/$P/shared_prefs/settings.xml | grep -q raw_log" "settings kept" ;;
+turns)
+turnn() { tap Days; sleep 8; adb shell input tap 540 ${1:-600}; sleep 8; N=; for k in $(seq 9); do look; N=$(echo "$T" | grep -oE '\|Turns\|[0-9,]+' | head -1 | tr -dc 0-9); [ -n "$N" ] && break; adb shell input swipe 500 1600 500 900 300; sleep 1; done; }
+say "T1. a 0.21.0 day whose gyroscope paused once"
+adb install kit/old.apk; grant; adb shell "mkdir -p $S"; own_; seed 1 1; RD=$(sh_ "ls $S | head -1")
+adb shell "cd $S/$RD; cp motion.csv /data/local/tmp/whole.csv"
+open_; turnn; ALL=$N; adb shell am force-stop $P
+adb shell "cd $S/$RD; n=\$(wc -l < motion.csv); awk -F, -v h=\$((n/2)) 'BEGIN{OFS=\",\"} NR==h||NR==h+1{\$2=\"\"}{print}' /data/local/tmp/whole.csv > motion.csv; touch motion.csv"; own_
+open_; turnn; HOLE=$N; look "0.21.0 with a hole" 500; adb shell am force-stop $P; H=$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")
+adb install -r kit/new.apk; open_; turnn; look "0.22.0" 500; echo "turns: whole $ALL, 0.21.0 with a hole $HOLE, 0.22.0 $N"
+yes_ "[ ${HOLE:-0} -gt 0 ] && [ $((${HOLE:-0}*10)) -lt $((${ALL:-0}*8)) ]" "0.21.0 loses the turns after the hole"; yes_ "[ $((${N:-0}+4)) -ge ${ALL:-9999} ]" "0.22.0 shows them"
+ok "$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")" "$H" "the day's files untouched"; crash
+say "T2. gyroscope stuck, then fine"
+gone; feed; prefs "$RAWON"; start; adb emu sensor set gyroscope 0:0:0; sleep 95; open_; look stuck 500; yes_ "has 'No turns since'" "says so"; yes_ alive "recording goes on"; adb logcat -d | grep 'switched it on again' | tail -3
+( while true; do adb emu sensor set gyroscope 0.$RANDOM:-0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.2; done ) & GY=$!
+sleep 35; open_; yes_ "! has 'No turns since'" "goes away"; stop; kill $GY
+say "T3. turns made again from the raw log, and undone"
+RD=$(sh_ "ls $S | head -1"); adb shell am force-stop $P; adb shell "cd $S/$RD; head -40 motion.csv > m; cat m > motion.csv; rm m"; own_; H=$(sh_ "sha256sum $S/$RD/motion.csv $S/$RD/raw*")
+open_; tap Days; sleep 5; adb shell input tap 540 600; sleep 6; down_to 'Rebuild turns from the raw log' 14; tap 'Rebuild turns from the raw log'; sleep 12; sh_ "wc -l $S/$RD/motion*"
+yes_ "[ $(sh_ "wc -l < $S/$RD/motion-raw.csv") -gt 200 ]" "made again"; ok "$(sh_ "sha256sum $S/$RD/motion.csv $S/$RD/raw*")" "$H" "recorded files untouched"
+down_to 'Use the turns as recorded' 14; tap 'Use the turns as recorded'; sleep 6; yes_ "[ -z \"\$(sh_ ls $S/$RD/motion-raw.csv)\" ]" "undone"; crash ;;
 esac
 kill $FEED 2>/dev/null; adb logcat -d -b crash,main,system | grep -E 'IN SYSTEM PROCESS|WATCHDOG|system_server.*(died|crash)|lowmemorykiller.*system_server|init *: .*zygote' -A25 | head -80 | cut -c1-220; say "crashes left"; crash 20; echo END
