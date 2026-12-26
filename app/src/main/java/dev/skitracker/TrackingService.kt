@@ -103,6 +103,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** Wall-clock ms at boot; converts sensor/location elapsed-realtime stamps to epoch ms. */
     private var bootWallMs = 0L
     @Volatile private var recording = false
+    /** From Stop until everything is written down; a START in between waits for that. */
+    @Volatile private var stopping = false
+    private var startAgain = false
 
     private var forgot = ForgotStop()
     private var gap = GpsGap(0)
@@ -127,14 +130,14 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             ACTION_RAW -> handler.post { if (recording) syncRaw() else stopIfIdle() }
             ACTION_KEEP_GOING -> handler.post { if (recording) keepGoing() else stopIfIdle() }
             // No intent: Android brought the recorder back after the app was killed.
-            null, ACTION_RESUME -> if (!recording) resume(byAndroid = intent == null)
-            else -> if (!recording) startRecording()
+            null, ACTION_RESUME -> if (!recording && !stopping) resume(byAndroid = intent == null)
+            else -> if (stopping) startAgain = true else if (!recording) startRecording()
         }
         // Killed while recording: come back.
         return if (recording) START_STICKY else START_NOT_STICKY
     }
 
-    private fun stopIfIdle() { if (!recording && unsaved.isEmpty()) stopSelf() }
+    private fun stopIfIdle() { if (!recording && !stopping) stopSelf() }
 
     /** Goes on with a recording the app was killed under, as the next part of the day. */
     private fun resume(byAndroid: Boolean) {
@@ -170,6 +173,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             return
         }
         recording = true
+        gps.clear(); baro.clear(); jumps.clear(); motion.clear()
 
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiTracker:recording")
@@ -275,6 +279,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             stopIfIdle()
             return
         }
+        stopping = true
         recording = false
         handler.removeCallbacks(refresh)
         stopStats()
@@ -313,10 +318,17 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private fun leave() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         Cloud.syncInBackground(this)
-        stopSelf()
+        // On the main thread, where starts arrive, so none can slip in between.
+        mainExecutor().execute {
+            stopping = false
+            if (startAgain) { startAgain = false; startRecording(); return@execute }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
+
+    private fun mainExecutor() = ContextCompat.getMainExecutor(this)
 
     override fun onDestroy() {
         if (recording) {

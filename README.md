@@ -34,7 +34,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 - **Demo data** (Settings or empty Days tab): 5 made-up days at "Demo Peak" with lifts, named trails, lift lines, lunch and jumps (`DemoData` in core). Marked demo, never uploaded.
 - GPX export.
 - **Edit segments** (day screen): a screen of its own to pick any stretch of the day, drag or nudge its start and end, change it to any state (skiing, lift, lift line, hiking up, walking, standing, break), split it or join it with the one next to it. The neighbour gives or takes the time, so there are no gaps. Saved in the day's `edits.txt` by clock time (`Edits`, `Editing`) and applied on load; the recording is never changed. Not while the day is recording.
-- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats. `MotionProcessor.replay` rebuilds the turn and force data from it. On Android 10 and up the same file is also written to `Download/Frostbyte/` while recording (`RawCopy`, `SafeCopy`): on its own thread, forced to storage every 30 s, and kept when the day or the app is deleted. It ends early if the phone has under 400 MB free.
+- **Raw sensor log** (off by default, home screen switch): full-rate accelerometer + gyroscope (50 Hz), every barometer reading and every GPS fix to `raw.bin.gz` per day, ~20–40 MB. Export from the day's screen; decode with `tools/raw_to_csv.py`. For tuning detectors offline; doesn't change the stats. `MotionProcessor.replay` rebuilds the turn and force data from it. On Android 10 and up the same file is also written to `Download/Frostbyte/` while recording (`RawCopy`, `SafeCopy`): on its own thread, forced to storage every 30 s, and kept when the day or the app is deleted. It ends early if the phone has under 400 MB free. The switch works mid-recording too. Settings can delete the app's own raw logs, only on a tap and only those whose every byte is also in `Download/Frostbyte` (`RawStore`).
 
 ## How
 | Sensor | Rate | Used for |
@@ -44,6 +44,14 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
 | Accelerometer + gyroscope | 50 Hz | jumps, turns, g-force, map line (streamed; jumps and 5 Hz motion slices are stored) |
 
 No barometer → falls back to median-filtered GPS altitude.
+
+**Keeping a recording going** (`Recovery`, `Alerts`): if the app is killed while recording, Android's restart, an alarm, the phone starting up, an update or opening the app starts the next part of the day by itself. After more than 30 minutes, or if the app was closed on purpose, it asks instead. Without "Allow all the time" it can only say that it stopped. A notification with sound tells about Location being off, GPS missing while height changes, a full phone (lines wait in memory and are written once there's room, `LineFile`), and a Stop that may have been forgotten: driving away from the lifts, or 90 minutes without moving (`ForgotStop`). That one only asks; "End day at …" adds a trim that Edit segments can undo. Left on past 4 am, the recording goes on as a new day.
+
+**Season memory** (`DayDigest`): lists and season pages use a small summary per day, kept in `no_backup/digests/` and made again when the day, its edits or the app change. The heat map and segments read run points one day at a time.
+
+**Times** are shown in the zone the day was recorded in (`zone.txt`; days from before 0.22 follow the phone).
+
+**Android's own backup** (`DayBackup`, `DayArchive`) allows 25 MB per app: days go in packed, newest first, turn data last, without raw logs and map tiles. Moving directly to a new phone takes everything.
 
 Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.csv`, `jumps.csv`, `motion.csv`). Recording again on the same date adds a `part-<startMs>/` folder inside that day, analysed by itself and joined on load (`SessionSummary.join`), so the time between counts as nothing. The recording page shows the whole day so far, worked out every 30 s on its own thread; summaries are recomputed on load, so analyzer improvements apply to old days.
 
@@ -59,4 +67,4 @@ Raw data is stored as CSV under `files/sessions/<startMs>/` (`gps.csv`, `baro.cs
 CI (`.github/workflows/build.yml`) runs the tests and uploads an installable APK artifact.
 
 ## Use
-Start at the base, phone in a pocket, screen off. Stop at the end of the day. Stats update every 10 s while recording; the notification shows runs/vert/top speed.
+Start at the base, phone in a pocket, screen off. Stop at the end of the day. Stats update every 30 s while recording; the notification shows runs/vert/top speed.
