@@ -29,7 +29,15 @@ adb install kit/app.apk; grant; adb shell "mkdir -p $S"; own_ 2>/dev/null
 ( i=0; while true; do i=$((i+1)); adb emu geo fix -105.94$((RANDOM%10)) 39.60$((RANDOM%10)) $((3000-i%500)) >/dev/null 2>&1; adb emu sensor set acceleration $((RANDOM%5)).$RANDOM:$((RANDOM%5)).$RANDOM:9.$RANDOM >/dev/null 2>&1; sleep 0.4; done ) & FEED=$!
 echo "heap limit: $(sh_ getprop dalvik.vm.heapgrowthlimit) / $(sh_ getprop dalvik.vm.heapsize)"
 
+ev() { adb logcat -d -b events | grep -E 'wm_relaunch|wm_on_create|wm_create_activity|am_crash|am_proc_died|configuration_changed' | grep -E "$P|configuration" | cut -c1-200 | tail -8; adb logcat -b events -c; }
 case $SC in
+turn)
+sleep 60; adb shell settings put system user_rotation 0; seed 1 1; open_; ev
+say "open the editor"; tap Days; look days | cut -c1-120; ev; adb shell input tap 500 500; sleep 5; look day | cut -c1-120
+for k in 1 2 3 4 5; do echo "$T" | grep -q 'Edit segments' && break; adb shell input swipe 500 1600 500 1000 300; sleep 1; look day >/dev/null; done; ev; tap 'Edit segments'; for k in 1 2 3; do sleep 3; look "editor $k" | cut -c1-160; done; ev
+say "turn it"; adb shell settings put system user_rotation 1; sleep 6; look sideways | cut -c1-160; ev; adb shell settings put system user_rotation 0; sleep 5; look upright | cut -c1-160
+say "dark mode"; tap Season; look season | cut -c1-120; adb shell cmd uimode night yes; sleep 5; look "after dark mode" | cut -c1-120; ev
+say "raw switch while recording"; adb shell cmd uimode night no; prefs ''; start; sleep 5; tap Settings; adb shell input swipe 500 1500 500 700 300; sleep 1; adb shell uiautomator dump /sdcard/ui.xml >/dev/null; B=$(sh_ cat /sdcard/ui.xml | tr '>' '\n' | grep 'checkable="true"' | grep -oE '\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]' | grep -oE '[0-9]+' | tr '\n' ' '); echo "switches at $B"; look settings | cut -c1-500; tap 'Raw sensor log'; set -- $B; [ -n "$4" ] && adb shell input tap $(( ($1+$3)/2 )) $(( ($2+$4)/2 )); sleep 2; sh_ cat /data/data/$P/shared_prefs/settings.xml; tap Record; sleep 12; look "record page" | cut -c1-200; sh_ "ls $S/*/*.gz $S/*/part-*/*.gz" ;;
 full)
 say "phone completely full while recording"
 prefs '<boolean name="raw_log" value="true" />'; start; sleep 25; X=$(pid)

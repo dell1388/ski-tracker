@@ -28,7 +28,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { api: 34, sc: full }
+          - { api: 34, sc: turn }
     env: { API: "${{ matrix.api }}", SC: "${{ matrix.sc }}" }
     steps:
       - uses: actions/checkout@v4
