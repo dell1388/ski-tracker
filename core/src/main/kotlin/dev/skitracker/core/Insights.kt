@@ -2,8 +2,11 @@ package dev.skitracker.core
 
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.abs
 import kotlin.math.atan
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 
 /** Per-run numbers beyond the basics, for charts and comparisons. */
@@ -25,6 +28,12 @@ data class ChartPoint(val x: Double, val y: Double)
 /** Analysis built on top of [SessionSummary] for the charts. */
 object Insights {
     const val PITCH_WINDOW_M = 60.0
+    /** Slower than this on a run is standing around, not a speed skied. */
+    const val SPREAD_MIN_MPS = 1.0
+    /** Resolution of [speedSpread], about a quarter mph. */
+    const val SPREAD_STEP_MPS = 0.1
+    /** Smoothing of [speedSpread] (standard deviation), about 1 mph. */
+    const val SPREAD_SMOOTH_MPS = 0.5
 
     /**
      * Thins [pts] to about [maxPoints] for drawing, keeping the first and last point and the
@@ -111,20 +120,53 @@ object Insights {
         return best
     }
 
-    /** Seconds spent in each speed bin while on runs: x = bin start (m/s). */
-    fun speedHistogram(s: SessionSummary, binMps: Double = 2.5, maxMps: Double = 30.0): List<ChartPoint> {
-        val bins = DoubleArray((maxMps / binMps).toInt() + 1)
-        for (leg in s.runs) {
-            val pts = s.track.filter { it.tMs in leg.startMs..leg.endMs }
-            for (i in 1 until pts.size) {
-                val dt = (pts[i].tMs - pts[i - 1].tMs) / 1000.0
-                if (dt <= 0 || dt > 10) continue
-                val v = pts[i].speedMps
-                if (v < 1.0) continue
-                bins[(v / binMps).toInt().coerceIn(0, bins.size - 1)] += dt
+    /**
+     * How the skiing time spreads over the speeds, as a smooth curve: x = speed (m/s), y = seconds
+     * per m/s there, so the area under it is the time on runs at [SPREAD_MIN_MPS] or faster.
+     *
+     * Speed changes evenly between two GPS points, so the time between them is shared over every
+     * speed passed through, not booked at one of them. [smoothMps] then rounds off the noise.
+     * Time that would spread past the slowest or fastest speed skied is folded back, so the curve
+     * ends there and no time is lost or made up. Empty with under a second of skiing.
+     */
+    fun speedSpread(s: SessionSummary, smoothMps: Double = SPREAD_SMOOTH_MPS): List<ChartPoint> {
+        val parts = s.runs.map { legPoints(s, it) }
+        val top = parts.maxOfOrNull { p -> p.maxOfOrNull { it.speedMps } ?: 0.0 } ?: 0.0
+        if (top <= SPREAD_MIN_MPS) return emptyList()
+        val n = ceil((top - SPREAD_MIN_MPS) / SPREAD_STEP_MPS).toInt().coerceAtLeast(1)
+        val step = (top - SPREAD_MIN_MPS) / n
+        val sec = DoubleArray(n)
+        for (pts in parts) for (i in 1 until pts.size) {
+            val dt = (pts[i].tMs - pts[i - 1].tMs) / 1000.0
+            if (dt <= 0 || dt > 10) continue
+            val lo = minOf(pts[i - 1].speedMps, pts[i].speedMps)
+            val hi = max(pts[i - 1].speedMps, pts[i].speedMps)
+            if (hi < SPREAD_MIN_MPS) continue
+            // In steps from the slowest speed counted; below 0 is too slow to count.
+            val a = (lo - SPREAD_MIN_MPS) / step
+            val b = (hi - SPREAD_MIN_MPS) / step
+            if (b - a < 1e-6) { sec[a.toInt().coerceIn(0, n - 1)] += dt; continue }
+            for (k in max(0, a.toInt())..minOf(n - 1, b.toInt())) {
+                val share = minOf(b, k + 1.0) - max(a, k.toDouble())
+                if (share > 0) sec[k] += dt * share / (b - a)
             }
         }
-        return bins.mapIndexed { i, sec -> ChartPoint(i * binMps, sec) }
+        if (sec.sum() < 1) return emptyList()
+
+        val sigma = smoothMps / step
+        val reach = ceil(3 * sigma).toInt()
+        val kernel = DoubleArray(reach + 1) { if (sigma > 0) exp(-0.5 * (it / sigma) * (it / sigma)) else 1.0 }
+        val whole = kernel[0] + 2 * (1..reach).sumOf { kernel[it] }
+        val out = DoubleArray(n)
+        for (k in 0 until n) for (d in -reach..reach) {
+            val to = Math.floorMod(k + d, 2 * n)
+            out[if (to < n) to else 2 * n - 1 - to] += sec[k] * kernel[abs(d)] / whole
+        }
+        val pts = ArrayList<ChartPoint>(n + 2)
+        pts += ChartPoint(SPREAD_MIN_MPS, out.first() / step)
+        for (k in 0 until n) pts += ChartPoint(SPREAD_MIN_MPS + (k + 0.5) * step, out[k] / step)
+        pts += ChartPoint(top, out.last() / step)
+        return pts
     }
 
     /** Vertical skied per clock hour: x = hour of day (local), y = metres. */

@@ -75,9 +75,8 @@ class DemoAndInsightsTest {
             assertTrue(r.avgPitchDeg in 1.0..40.0, "avg pitch ${r.avgPitchDeg}")
             assertTrue(r.steepestPitchDeg >= r.avgPitchDeg * 0.8, "steepest ${r.steepestPitchDeg} vs avg ${r.avgPitchDeg}")
         }
-        val hist = Insights.speedHistogram(s)
-        val histS = hist.sumOf { it.y }
-        assertTrue(histS > s.runMovingS * 0.8 && histS <= s.runTimeS + 5, "histogram $histS vs moving ${s.runMovingS}")
+        val curveS = Insights.speedSpread(s).zipWithNext().sumOf { (a, b) -> (b.x - a.x) * (a.y + b.y) / 2 }
+        assertTrue(curveS > s.runMovingS * 0.8 && curveS <= s.runTimeS + 5, "time at speed $curveS vs moving ${s.runMovingS}")
         val byHour = Insights.verticalByHour(s, ZoneId.of("America/Denver"))
         assertEquals(9, byHour.first().x.toInt())
         assertTrue(kotlin.math.abs(byHour.sumOf { it.y } - s.totalVerticalM) < s.totalVerticalM * 0.15)

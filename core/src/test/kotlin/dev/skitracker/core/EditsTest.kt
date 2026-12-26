@@ -77,7 +77,7 @@ class SegmentEditsTest {
         assertEquals(tot[Activity.SKIING]!!, t.runTimeS, 3.0 * t.runCount)
         assertEquals(s.track, t.track, "the recording is never changed")
         // Nothing downstream trips over it.
-        Insights.highlights(t); Insights.runs(t); Insights.verticalByHour(t); Insights.speedHistogram(t); Gpx.write(t); Fatigue.of(t)
+        Insights.highlights(t); Insights.runs(t); Insights.verticalByHour(t); Insights.speedSpread(t); Gpx.write(t); Fatigue.of(t)
         Season.summarize("x", listOf(DayRecord("1", t))); RunQuery.fromDay(DayRecord("1", t))
     }
 

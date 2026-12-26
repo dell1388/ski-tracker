@@ -18,6 +18,9 @@ class Units(val imperial: Boolean) {
         if (imperial) String.format(Locale.US, "%.1f mph", mps * 2.236936)
         else String.format(Locale.US, "%.1f km/h", mps * 3.6)
 
+    /** A speed in the unit shown, as a number to work with. */
+    fun speedValue(mps: Double): Double = if (imperial) mps * 2.236936 else mps * 3.6
+
     /** Compact number for chart labels, no unit. */
     fun speedShort(mps: Double): String =
         String.format(Locale.US, "%.0f", if (imperial) mps * 2.236936 else mps * 3.6)

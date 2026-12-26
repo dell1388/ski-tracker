@@ -211,15 +211,63 @@ fun RunComparison(s: SessionSummary, runs: List<RunInsight>, units: Units) {
     }
 }
 
-/** Minutes spent at each speed while skiing. */
+/** How long you skied at each speed, as a smooth curve: its height is the time per 1 mph or km/h. */
 @Composable
 fun SpeedSpread(s: SessionSummary, units: Units) {
-    val hist = remember(s) { Insights.speedHistogram(s, binMps = 2.5, maxMps = 27.5).dropLastWhile { it.y < 1 } }
-    if (hist.isEmpty()) return
-    ChartCard("Time at speed", "minutes while skiing") {
-        BarChart(hist.map { it.y / 60 }, hist.map { units.speedShort(it.x) }, Palette.run, { "${it.roundToInt()}" })
+    val curve = remember(s, units.imperial) {
+        val one = units.speedValue(1.0)
+        Insights.speedSpread(s).map { ChartPoint(units.speedValue(it.x), it.y / one) }
+    }
+    if (curve.isEmpty()) return
+    val peak = curve.maxBy { it.y }
+    val minutes = peak.y >= 60
+    val top = roundUp(peak.y / if (minutes) 60 else 1)
+    val fastest = curve.last().x
+    ChartCard("Time at speed", "${if (minutes) "minutes" else "seconds"} at each ${units.speedUnit}") {
+        Canvas(Modifier.fillMaxWidth().height(170.dp).testTag("time at speed")) {
+            val left = 28.dp.toPx()
+            val right = size.width - 8.dp.toPx()
+            val above = 16.dp.toPx()
+            val base = size.height - 18.dp.toPx()
+            fun x(v: Double) = left + (v / fastest * (right - left)).toFloat()
+            fun y(v: Double) = base - (v / top * (base - above)).toFloat()
+            fun at(p: ChartPoint) = Offset(x(p.x), y(p.y / if (minutes) 60 else 1))
+
+            for (v in listOf(0.0, top / 2, top)) {
+                drawLine(Palette.other.copy(alpha = 0.3f), Offset(left, y(v)), Offset(right, y(v)))
+                label(plain(v), 0f, y(v) + 3.5.dp.toPx(), center = false, sizeSp = 10f)
+            }
+            val every = if (fastest > 60) 10 else 5
+            for (v in 0..fastest.toInt() step every) label("$v", x(v.toDouble()), size.height - 3.dp.toPx())
+
+            val line = Path().apply {
+                curve.forEachIndexed { i, p -> at(p).let { if (i == 0) moveTo(it.x, it.y) else lineTo(it.x, it.y) } }
+            }
+            val area = Path().apply {
+                addPath(line)
+                lineTo(x(fastest), base)
+                lineTo(x(curve.first().x), base)
+                close()
+            }
+            drawPath(area, Palette.run.copy(alpha = 0.25f))
+            drawPath(line, Palette.run, style = Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round))
+            val p = at(peak)
+            drawCircle(Palette.warn, 3.5.dp.toPx(), p)
+            val margin = 24.dp.toPx()
+            label("${peak.x.roundToInt()} ${units.speedUnit}", p.x.coerceIn(left + margin, right - margin), p.y - 7.dp.toPx(), Palette.warn, bold = true)
+        }
     }
 }
+
+/** The next round number up, for the top of a scale. */
+private fun roundUp(v: Double): Double {
+    var ten = 1e-3
+    while (ten * 10 < v) ten *= 10
+    return listOf(1, 2, 3, 4, 5, 6, 8, 10).first { it * ten >= v || it == 10 } * ten
+}
+
+/** 0.5, 1 or 12: no more decimals than needed. */
+private fun plain(v: Double): String = String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 @Composable
 fun VerticalByHour(s: SessionSummary, units: Units) {

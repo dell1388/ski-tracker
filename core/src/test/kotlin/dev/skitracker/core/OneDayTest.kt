@@ -56,7 +56,7 @@ class OneDayTest {
         assertEquals(s.totalTimeS - off, spans.sumOf { it.durationS }, 5.0)
         assertEquals(null, Timeline.at(spans, (a + b) / 2))
         // Nothing downstream trips over it.
-        Insights.highlights(s); Insights.verticalByHour(s); Insights.speedHistogram(s); Gpx.write(s)
+        Insights.highlights(s); Insights.verticalByHour(s); Insights.speedSpread(s); Gpx.write(s)
     }
 
     @Test
