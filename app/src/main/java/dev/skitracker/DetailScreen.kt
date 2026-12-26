@@ -172,7 +172,11 @@ private fun Detail(
         item { DayReplay(id, s, rec.trails, units) }
         item { SpeedOverDay(s, units, graphs) }
         item { RunComparison(s, runs, units) }
+        item { OldSpread(s, units) }
         item { SpeedSpread(s, units) }
+        item { Text("ONE RUN"); SpeedSpread(s.copy(legs = s.runs.take(1)), units) }
+        item { Text("NO RUN"); SpeedSpread(s.copy(legs = emptyList()), units) }
+        item { Text("AFTER") }
         item { VerticalByHour(s, units) }
         item { DayAverages(rec, units) }
         if (s.hasMotion) {

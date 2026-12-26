@@ -290,3 +290,14 @@ fun Highlights(lines: List<String>) {
 fun hourLabel(h: Int): String = when {
     h == 0 -> "12a"; h < 12 -> "${h}a"; h == 12 -> "12p"; else -> "${h - 12}p"
 }
+
+/** Minutes spent at each speed while skiing. */
+@Composable
+fun OldSpread(s: SessionSummary, units: Units) {
+    val hist = remember(s) { Insights.speedHistogram(s, binMps = 2.5, maxMps = 27.5).dropLastWhile { it.y < 1 } }
+    if (hist.isEmpty()) return
+    ChartCard("OLD time at speed", "minutes while skiing") {
+        BarChart(hist.map { it.y / 60 }, hist.map { units.speedShort(it.x) }, Palette.run, { "${it.roundToInt()}" })
+    }
+}
+

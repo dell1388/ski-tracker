@@ -169,6 +169,22 @@ object Insights {
         return pts
     }
 
+    /** Seconds spent in each speed bin while on runs: x = bin start (m/s). */
+    fun speedHistogram(s: SessionSummary, binMps: Double = 2.5, maxMps: Double = 30.0): List<ChartPoint> {
+        val bins = DoubleArray((maxMps / binMps).toInt() + 1)
+        for (leg in s.runs) {
+            val pts = s.track.filter { it.tMs in leg.startMs..leg.endMs }
+            for (i in 1 until pts.size) {
+                val dt = (pts[i].tMs - pts[i - 1].tMs) / 1000.0
+                if (dt <= 0 || dt > 10) continue
+                val v = pts[i].speedMps
+                if (v < 1.0) continue
+                bins[(v / binMps).toInt().coerceIn(0, bins.size - 1)] += dt
+            }
+        }
+        return bins.mapIndexed { i, sec -> ChartPoint(i * binMps, sec) }
+    }
+
     /** Vertical skied per clock hour: x = hour of day (local), y = metres. */
     fun verticalByHour(s: SessionSummary, zone: ZoneId = ZoneId.systemDefault()): List<ChartPoint> {
         val m = sortedMapOf<Int, Double>()
