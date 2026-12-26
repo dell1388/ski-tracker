@@ -77,7 +77,7 @@ say "3. Location switched off"
 adb shell cmd location set-location-enabled false || adb shell settings put secure location_mode 0; sleep 14; look off 300; echo "notes: $(notes)"
 yes_ "has 'Location is off'" "record page says so"; yes_ "notes | grep -q 'Location is off'" "notification says so"
 yes_ "sh_ dumpsys notification --noredact | grep -A3 'mId=\\?alerts\\|id=.alerts' | head -5 | grep -qE 'mImportance=4|importance=4' || sh_ dumpsys notification | grep -q 'alerts'" "loud channel"
-adb shell cmd location set-location-enabled true || adb shell settings put secure location_mode 3; sleep 25; L1=$(lines gps.csv); sleep 6; echo "notes: $(notes)"
+adb shell cmd location set-location-enabled true || adb shell settings put secure location_mode 3; sleep 25; L1=$(lines gps.csv); sleep 22; echo "gps lines $L1 -> $(lines gps.csv), notes: $(notes)"
 yes_ "[ $(lines gps.csv) -gt $L1 ]" "points come in again"; yes_ "! notes | grep -q 'Location is off'" "warning goes away"; yes_ "! has 'Location is off'" "page too"; stop
 say "3b. started with Location already off"
 adb shell cmd location set-location-enabled false || adb shell settings put secure location_mode 0; sleep 2; start; sleep 13; echo "notes: $(notes)"; yes_ "has 'Location is off'" "says so from the start"; adb shell cmd location set-location-enabled true || adb shell settings put secure location_mode 3; stop
