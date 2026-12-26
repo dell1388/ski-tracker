@@ -34,7 +34,8 @@ object Recovery {
 
     fun begin(ctx: Context, day: String, startMs: Long) {
         runCatching { SafeFile.write(file(ctx), "$day\n$startMs\n") }
-        Alerts.cancel(ctx, Alerts.STOPPED)
+        // Also what an earlier recording left behind when it was killed.
+        for (id in listOf(Alerts.STOPPED, Alerts.GPS, Alerts.STORAGE)) Alerts.cancel(ctx, id)
         arm(ctx)
     }
 

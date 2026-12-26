@@ -281,7 +281,12 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** [endAtMs]: also end the day there, leaving out what was recorded after (the drive home). */
     private fun stopRecording(endAtMs: Long = 0L) {
         if (!recording) {
-            stopIfIdle()
+            if (stopping) return
+            // Stop on a notification that outlived the recorder: then this is what ends the recording.
+            Recovery.end(this)
+            Alerts.cancel(this, Alerts.STILL_SKIING)
+            if (endAtMs > 0) runCatching { SessionStore.endDayAt(this, endAtMs); DataEvents.changed() }
+            stopSelf()
             return
         }
         stopping = true
@@ -691,9 +696,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val STATS_MS = 30_000L
         private const val RAW_MIN_FREE = 250L * 1024 * 1024
         /** A day takes 5 to 30 MB. */
-        private const val LOW_FREE = 60L * 1024 * 1024
+        private const val LOW_FREE = 120L * 1024 * 1024
         /** Less room than this and a recording isn't started. */
-        const val START_FREE = 40L * 1024 * 1024
+        const val START_FREE = 60L * 1024 * 1024
         private const val WAKE_MS = 30 * 60_000L
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L
