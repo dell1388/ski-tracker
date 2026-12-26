@@ -37,6 +37,8 @@ adb shell settings put system accelerometer_rotation 0; adb shell svc power stay
 for a in window_animation_scale transition_animation_scale animator_duration_scale; do adb shell settings put global $a 0; done
 [ "$SC" = update ] || [ "$SC" = turns ] || { adb install kit/new.apk; grant; adb shell "mkdir -p $S"; own_; }
 
+which convert >/dev/null || sudo apt-get install -y imagemagick >/dev/null 2>&1; shot() { adb exec-out screencap -p > s.png; convert s.png -resize 38% -quality 55 s.jpg; echo "PIC $1 $(base64 -w0 s.jpg)"; }
+
 case $SC in
 kill)
 feed; prefs "$RAWON"
@@ -162,7 +164,6 @@ yes_ "[ -n \"\$N\" ]" "asks on the drive home"; open_; look page 700; yes_ "has 
 yes_ "alive" "still recording meanwhile"; TE=$(echo "$T" | grep -oE 'End day at [0-9:]+ [AP]M' | head -1); echo "$TE; into the car at $(cat car.txt 2>/dev/null)"
 L=$(lines gps.csv); tap "$TE"; sleep 5; kill $DRV; sh_ "cat $S/*/edits.txt"; echo; yes_ "sh_ cat $S/*/edits.txt | grep -q '^trim'" "ended there by a trim"; yes_ "! sh_ dumpsys activity services $P | grep -q isForeground=true" "and stopped"; yes_ "[ $(lines gps.csv) -ge $L ]" "the recording itself is whole"; look after 400; crash ;;
 pics)
-which convert >/dev/null || sudo apt-get install -y imagemagick >/dev/null 2>&1; shot() { adb exec-out screencap -p > s.png; convert s.png -resize 38% -quality 55 s.jpg; echo "PIC $1 $(base64 -w0 s.jpg)"; }
 seed 1 6 2; prefs "$RAWON"; start; sleep 14; adb shell am force-stop $P; sleep 2; open_; sleep 4; shot cut
 tap 'Go on recording'; sleep 3; adb shell cmd location set-location-enabled false; sleep 14; shot locationoff; adb shell cmd statusbar expand-notifications; sleep 2; shot notifications; adb shell cmd statusbar collapse; sleep 1; adb shell cmd location set-location-enabled true; stop; open_
 tap Settings; sleep 2; shot settings; down_to 'Raw logs in the app' 4; adb shell input swipe 500 1300 500 900 300; tap 'Free up space'; sleep 5; shot freeup; tap Cancel
@@ -190,6 +191,11 @@ open_; turnn; HOLE=$N; look "0.21.0 with a hole" 500; adb shell am force-stop $P
 adb install -r kit/new.apk; open_; turnn; look "0.22.0" 500; echo "turns: whole $ALL, 0.21.0 with a hole $HOLE, 0.22.0 $N"
 yes_ "[ ${HOLE:-0} -gt 0 ] && [ $((${HOLE:-0}*10)) -lt $((${ALL:-0}*8)) ]" "0.21.0 loses the turns after the hole"; yes_ "[ $((${N:-0}+4)) -ge ${ALL:-9999} ]" "0.22.0 shows them"
 ok "$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")" "$H" "the day's files untouched"; crash
+say "T1b. first lift"
+E=$(( $(cat kit/day1/first.txt) - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) + RD )); W=$(sh_ "date -d @$((E/1000)) +%I:%M" | sed 's/^0//')
+adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; look "day" 500; shot firstlift; F=$(echo "$T" | tr '\n' '|' | grep -oE '\|First lift\|[^|]+' | cut -d'|' -f3)
+echo "shown '$F', worked out $W"; yes_ "echo '$F' | grep -q '^$W'" "first lift time"
+adb shell input keyevent 4; tap Record; start; sleep 40; look "recording" 700; shot recording; yes_ "echo \"\$T\" | tr '\n' '|' | grep -qF '|First lift|–'" "a dash while recording without a lift"; stop; crash
 say "T2. gyroscope stuck, then fine"
 gone; feed; prefs "$RAWON"; start; adb emu sensor set gyroscope 0:0:0; sleep 95; open_; look stuck 500; yes_ "has 'No turns since'" "says so"; yes_ alive "recording goes on"; adb logcat -d | grep 'switched it on again' | tail -3
 ( while true; do adb emu sensor set gyroscope 0.$RANDOM:-0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.2; done ) & GY=$!

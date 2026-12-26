@@ -21,6 +21,9 @@ class WriteDay {
             File(dir, "jumps.csv").printWriter().use { w -> w.println(SessionCsv.JUMPS_HEADER); d.jumps.filter { it.landMs <= end }.forEach { w.println(SessionCsv.jumpLine(it)) } }
             File(dir, "motion.csv").printWriter().use { w -> w.println(SessionCsv.MOTION_HEADER); d.motion.filter { it.tMs <= end }.forEach { w.println(SessionCsv.motionLine(it)) } }
             File(dir, "pistes.json").writeText(d.pistesJson)
+            // The branch's own core may not know firstLiftMs yet.
+            val l = SkiAnalyzer.analyze(d.gps.filter { it.tMs <= end }, d.baro.filter { it.tMs <= end }).lifts.minOf { it.startMs }
+            File(dir, "first.txt").writeText("$l")
         }
     }
 }
