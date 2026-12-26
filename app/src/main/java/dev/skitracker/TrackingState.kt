@@ -30,6 +30,8 @@ data class LiveState(
     /** With [GpsTrouble.NO_GPS]: when the last position came in. */
     val gpsLostMs: Long = 0L,
     val storage: Storage = Storage.OK,
+    /** Since when the phone sends no usable motion readings, so no turns; 0 = it does. */
+    val motionLostMs: Long = 0L,
     /** The recorder thinks Stop may have been forgotten. */
     val ask: ForgotStop.Ask? = null,
     /** Stopped, but the phone is too full to write the rest of the day down. */

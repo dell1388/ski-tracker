@@ -65,8 +65,10 @@ object RawLog {
     }
 
     /** Reads all whole records; stops quietly at a truncated end. */
-    fun read(input: InputStream): List<Record> {
-        val out = ArrayList<Record>()
+    fun read(input: InputStream): List<Record> = ArrayList<Record>().also { out -> each(input) { out += it } }
+
+    /** Hands over one record at a time: a whole day of them doesn't fit in a phone's memory. */
+    fun each(input: InputStream, use: (Record) -> Unit) {
         val d = DataInputStream(BufferedInputStream(GZIPInputStream(input), 65_536))
         d.use {
             require(d.readInt() == MAGIC) { "Not a raw ski log" }
@@ -77,18 +79,18 @@ object RawLog {
                     val type = d.read()
                     if (type < 0) break
                     val t = d.readLong()
-                    out += when (type) {
+                    val r = when (type) {
                         ACCEL, GYRO -> Vec(type, t, d.readFloat(), d.readFloat(), d.readFloat())
                         PRESSURE -> Pressure(t, d.readFloat())
                         GPS -> Gps(t, d.readDouble(), d.readDouble(), d.readFloat(), d.readFloat(), d.readFloat(), d.readFloat(), d.readFloat())
                         else -> error("Unknown record type $type")
                     }
+                    use(r)
                 }
             } catch (_: EOFException) {
                 // truncated tail (gzip or record): keep what we have
             } catch (_: java.util.zip.ZipException) {
             }
         }
-        return out
     }
 }

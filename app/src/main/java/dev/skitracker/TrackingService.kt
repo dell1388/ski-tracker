@@ -37,8 +37,9 @@ import dev.skitracker.core.Jump
 import dev.skitracker.core.LiftArea
 import dev.skitracker.core.LineFile
 import dev.skitracker.core.LiveClassifier
-import dev.skitracker.core.MotionProcessor
+import dev.skitracker.core.MotionFeed
 import dev.skitracker.core.MotionSample
+import dev.skitracker.core.MotionWatch
 import dev.skitracker.core.PressureSample
 import dev.skitracker.core.RawLog
 import dev.skitracker.core.SafeCopy
@@ -71,7 +72,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private val jumps = ArrayList<Jump>()
     private val motion = ArrayList<MotionSample>()
     private val airtime = AirtimeDetector()
-    private var motionProc = MotionProcessor()
+    private var motionFeed = MotionFeed()
+    private var motionWatch: MotionWatch? = null
     private val live = LiveClassifier()
     private var player: CuePlayer? = null
 
@@ -103,6 +105,9 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** Wall-clock ms at boot; converts sensor/location elapsed-realtime stamps to epoch ms. */
     private var bootWallMs = 0L
     @Volatile private var recording = false
+    /** From Stop until everything is written down; a START in between waits for that. */
+    @Volatile private var stopping = false
+    private var startAgain = false
 
     private var forgot = ForgotStop()
     private var gap = GpsGap(0)
@@ -127,14 +132,20 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             ACTION_RAW -> handler.post { if (recording) syncRaw() else stopIfIdle() }
             ACTION_KEEP_GOING -> handler.post { if (recording) keepGoing() else stopIfIdle() }
             // No intent: Android brought the recorder back after the app was killed.
-            null, ACTION_RESUME -> if (!recording) resume(byAndroid = intent == null)
-            else -> if (!recording) startRecording()
+            null, ACTION_RESUME -> if (!recording && !stopping) resume(byAndroid = intent == null)
+            else -> if (stopping) {
+                startAgain = true
+                // Android ends an app that is started this way and doesn't show a notification at once.
+                runCatching { ServiceCompat.startForeground(this, NOTIF_ID, notification("Saving what came before…", stoppable = false), fgType) }
+            } else if (!recording) startRecording()
         }
         // Killed while recording: come back.
         return if (recording) START_STICKY else START_NOT_STICKY
     }
 
-    private fun stopIfIdle() { if (!recording && unsaved.isEmpty()) stopSelf() }
+    private val fgType = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
+
+    private fun stopIfIdle() { if (!recording && !stopping) stopSelf() }
 
     /** Goes on with a recording the app was killed under, as the next part of the day. */
     private fun resume(byAndroid: Boolean) {
@@ -159,9 +170,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             stopSelf()
             return
         }
-        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION else 0
         try {
-            ServiceCompat.startForeground(this, NOTIF_ID, notification("Starting…"), type)
+            ServiceCompat.startForeground(this, NOTIF_ID, notification("Starting…"), fgType)
         } catch (e: RuntimeException) {
             // Android won't have it from the background: say so instead of dying again.
             if (after == null) throw e
@@ -170,6 +180,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             return
         }
         recording = true
+        gps.clear(); baro.clear(); jumps.clear(); motion.clear()
 
         wakeLock = (getSystemService(Context.POWER_SERVICE) as PowerManager)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "SkiTracker:recording")
@@ -187,7 +198,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val pressure = sm.getDefaultSensor(Sensor.TYPE_PRESSURE)
         val accel = sm.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
         val gyro = sm.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
-        motionProc = MotionProcessor(hasGyro = gyro != null)
+        motionFeed = MotionFeed(hasGyro = gyro != null)
+        motionWatch = MotionWatch(SystemClock.elapsedRealtime(), hasAccel = accel != null, hasGyro = gyro != null)
         TrackingState.update {
             LiveState(recording = true, startMs = startMs, hasBarometer = pressure != null, hasAccelerometer = accel != null)
         }
@@ -220,6 +232,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** Writes out and closes the files of the recording. What a full phone refuses stays in [unsaved]. */
     private fun finish() {
         airtime.flush()?.let(::addJump)
+        addMotion(motionFeed.drain())
         flushBaroBucket()
         rec?.files?.filterTo(unsaved) { !it.close() }
         closeRaw()
@@ -272,9 +285,15 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     /** [endAtMs]: also end the day there, leaving out what was recorded after (the drive home). */
     private fun stopRecording(endAtMs: Long = 0L) {
         if (!recording) {
-            stopIfIdle()
+            if (stopping) return
+            // Stop on a notification that outlived the recorder: then this is what ends the recording.
+            Recovery.end(this)
+            Alerts.cancel(this, Alerts.STILL_SKIING)
+            if (endAtMs > 0) runCatching { SessionStore.endDayAt(this, endAtMs); DataEvents.changed() }
+            stopSelf()
             return
         }
+        stopping = true
         recording = false
         handler.removeCallbacks(refresh)
         stopStats()
@@ -313,10 +332,17 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     private fun leave() {
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
         Cloud.syncInBackground(this)
-        stopSelf()
+        // On the main thread, where starts arrive, so none can slip in between.
+        mainExecutor().execute {
+            stopping = false
+            if (startAgain) { startAgain = false; startRecording(); return@execute }
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
+        }
     }
+
+    private fun mainExecutor() = ContextCompat.getMainExecutor(this)
 
     override fun onDestroy() {
         if (recording) {
@@ -462,24 +488,27 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
                 Sensor.TYPE_PRESSURE -> w.pressure(tUs, v[0])
             }
         }
+        // A reading that isn't a number would spoil every average it gets into. The raw log keeps it as it came.
+        val used = if (event.sensor.type == Sensor.TYPE_PRESSURE) 1 else 3
+        for (i in 0 until used) if (!event.values[i].isFinite()) return
         when (event.sensor.type) {
             Sensor.TYPE_ACCELEROMETER -> {
                 val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
                 live.onAccel(tMs, x, y, z)
                 airtime.onSample(tMs, x, y, z)?.let(::addJump)
-                motionProc.onAccel(bootWallMs * 1000 + event.timestamp / 1000, x, y, z)?.let {
-                    motion += it
-                    rec?.motion?.line(SessionCsv.motionLine(it))
-                }
+                motionWatch?.onAccel(x, y, z)
+                addMotion(motionFeed.onAccel(bootWallMs * 1000 + event.timestamp / 1000, x, y, z))
             }
 
-            Sensor.TYPE_GYROSCOPE -> motionProc.onGyro(
-                bootWallMs * 1000 + event.timestamp / 1000,
-                event.values[0].toDouble(), event.values[1].toDouble(), event.values[2].toDouble(),
-            )
+            Sensor.TYPE_GYROSCOPE -> {
+                val x = event.values[0].toDouble(); val y = event.values[1].toDouble(); val z = event.values[2].toDouble()
+                motionWatch?.onGyro(x, y, z)
+                addMotion(motionFeed.onGyro(bootWallMs * 1000 + event.timestamp / 1000, x, y, z))
+            }
 
             Sensor.TYPE_PRESSURE -> {
-                if (baroBucketStart < 0) baroBucketStart = tMs
+                // Also when the time went back: the one before was stamped wrong.
+                if (baroBucketStart < 0 || tMs < baroBucketStart - 1000) { baroBucketStart = tMs; baroSum = 0.0; baroCount = 0 }
                 baroSum += event.values[0]
                 baroCount++
                 if (tMs - baroBucketStart >= 1000) flushBaroBucket()
@@ -488,6 +517,27 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+
+    private fun addMotion(l: List<MotionSample>) {
+        for (m in l) {
+            motion += m
+            rec?.motion?.line(SessionCsv.motionLine(m))
+        }
+    }
+
+    /** No motion readings coming in: switch the sensor off and on again, and say so if that doesn't help. */
+    private fun checkMotion() {
+        val w = motionWatch ?: return
+        val sm = getSystemService(Context.SENSOR_SERVICE) as SensorManager
+        for (which in w.check(SystemClock.elapsedRealtime())) {
+            val s = sm.getDefaultSensor(if (which == MotionWatch.Which.GYRO) Sensor.TYPE_GYROSCOPE else Sensor.TYPE_ACCELEROMETER) ?: continue
+            sm.unregisterListener(this, s)
+            val ok = sm.registerListener(this, s, 20_000, handler)
+            android.util.Log.w("Frostbyte", "No readings from $which, switched it on again: $ok")
+        }
+        val lost = w.lostMs().let { if (it == 0L) 0L else System.currentTimeMillis() - (SystemClock.elapsedRealtime() - it) }
+        if ((lost == 0L) != (TrackingState.state.value.motionLostMs == 0L)) TrackingState.update { it.copy(motionLostMs = lost) }
+    }
 
     private fun flushBaroBucket() {
         if (baroCount == 0) return
@@ -537,6 +587,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
             // Renewed as it goes: a long day must not outlast it.
             wakeLock?.acquire(WAKE_MS)
             checkGps()
+            checkMotion()
             forgot.onTick(now, baroAltM())
             showAsk()
             rec?.let { if (Zones.isNewDay(it.startMs, now, ZoneId.systemDefault())) nextDay(now) }
@@ -553,7 +604,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val free = filesDir.usableSpace
         val now = when {
             !ok || unsaved.isNotEmpty() -> Storage.FULL
-            free < LOW_FREE || (before != Storage.OK && free < 2 * LOW_FREE) -> Storage.LOW
+            free < LOW_FREE || (before != Storage.OK && free < LOW_FREE * 5 / 4) -> Storage.LOW
             else -> Storage.OK
         }
         if (now == before) return
@@ -673,10 +724,23 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val REFRESH_MS = 10_000L
         private const val STATS_MS = 30_000L
         private const val RAW_MIN_FREE = 250L * 1024 * 1024
-        /** A day takes 5 to 30 MB. */
-        private const val LOW_FREE = 60L * 1024 * 1024
-        /** Less room than this and a recording isn't started. */
-        const val START_FREE = 40L * 1024 * 1024
+        /** A day takes 5 to 30 MB, but Android can refuse apps the last 100 MB or so. */
+        private const val LOW_FREE = 200L * 1024 * 1024
+        private const val START_FREE = 60L * 1024 * 1024
+
+        /** Whether there's room to start: some space left, and Android really lets the app use it. */
+        fun hasRoom(ctx: Context): Boolean {
+            if (ctx.filesDir.usableSpace < START_FREE) return false
+            val f = File(ctx.noBackupFilesDir, "room")
+            return try {
+                FileOutputStream(f).use { it.write(ByteArray(1024 * 1024)); it.fd.sync() }
+                true
+            } catch (_: java.io.IOException) {
+                false
+            } finally {
+                f.delete()
+            }
+        }
         private const val WAKE_MS = 30 * 60_000L
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L

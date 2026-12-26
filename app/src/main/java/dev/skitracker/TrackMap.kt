@@ -222,7 +222,7 @@ private fun downhillLines(ctx: Context, id: String?, s: SessionSummary): Map<Leg
 }
 
 /**
- * The day's track on a topo map: runs blue and numbered, lifts amber dashed. Pinch with two
+ * The day's track on a topo map: runs blue and numbered, lifts amber dashed, wipeouts a red cross. Pinch with two
  * fingers to zoom and pan (one finger still scrolls the page), double-tap to fit again.
  * [highlight] picks out one leg and fits the map to it; [focus] fits it to a stretch of time;
  * [marker] draws a dot (replay).
@@ -245,6 +245,7 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
             ?: withContext(Dispatchers.Default) { downhillLines(ctx, id, s) }.also { lineCache.put(key, s to it) }
     }
     val runs = remember(s) { s.legs.filter { it.type == LegType.RUN } }
+    val falls = remember(s, highlight) { (highlight?.let { s.wipeoutsIn(it) } ?: s.wipeouts).mapNotNull { pointAt(s, it.tMs) } }
     val fitPts = remember(pts, highlight, focus) {
         focus?.let { f -> dev.skitracker.core.Insights.thin(s.track.filter { it.tMs in f }, 1000) { it.lat }.takeIf { it.size >= 2 } } ?: highlight?.let { h -> pts.filter { it.tMs in h.startMs..h.endMs }.takeIf { it.size >= 2 } } ?: pts
     }
@@ -351,6 +352,7 @@ fun TrackMap(s: SessionSummary, id: String? = null, highlight: Leg? = null, mark
                     }
                 }
             }
+            for (f in falls) wipeoutMark(o(f.lat, f.lon))
             marker?.let {
                 val p = o(it.lat, it.lon)
                 drawCircle(Color.White, 8.dp.toPx(), p)

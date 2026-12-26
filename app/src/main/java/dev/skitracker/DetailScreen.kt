@@ -146,12 +146,14 @@ private fun Detail(
                     "Vertical" to units.alt(s.totalVerticalM),
                     "Top speed" to units.speed(s.topSpeedMps),
                     "Avg speed" to units.speed(s.avgRunSpeedMps),
-                    "Distance" to units.dist(s.runDistanceM),
                     "Lifts" to "${s.liftCount}",
+                    "First lift" to (s.firstLiftMs?.let { dayClock(it) } ?: "–"),
                     "Peak" to units.alt(s.maxAltM),
                     "Base" to units.alt(s.minAltM),
                     "Jumps" to "${s.jumpCount}",
                     "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
+                    "Distance" to units.dist(s.runDistanceM),
+                    "Wipeouts" to wipeoutCount(s),
                 ),
             )
         }
@@ -166,6 +168,7 @@ private fun Detail(
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
+        if (s.wipeouts.isNotEmpty()) item { WipeoutsCard(s, rec.trails, units) { openRun = it } }
         item { DayReplay(id, s, rec.trails, units) }
         item { SpeedOverDay(s, units, graphs) }
         item { RunComparison(s, runs, units) }
@@ -255,6 +258,24 @@ private fun Detail(
                     ctx.startActivity(Intent.createChooser(send, "Export raw log"))
                 }
             }) { Text(String.format("Export raw log (%s%.1f MB)", if (raw.size > 1) "${raw.size} files, " else "", raw.sumOf { it.length() } / 1e6)) }
+        }
+        // Undoing it needs no raw log: those may have been cleared since.
+        if (!growing && (raw.isNotEmpty() || SessionStore.motionRebuilt(ctx, id))) item {
+            var busy by remember(id) { mutableStateOf(false) }
+            val rebuilt = remember(id, attempt, busy) { SessionStore.motionRebuilt(ctx, id) }
+            OutlinedButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        try {
+                            if (rebuilt) SessionStore.dropRebuilt(ctx, id) else SessionStore.rebuildMotion(ctx, id)
+                            true
+                        } catch (e: Exception) { android.util.Log.w("Frostbyte", "Rebuild failed", e); false } catch (e: OutOfMemoryError) { false }
+                    }
+                    busy = false
+                    if (ok) { attempt++; DataEvents.changed() } else sayFailed(ctx, "Couldn't rebuild the turns")
+                }
+            }) { Text(if (busy) "Working…" else if (rebuilt) "Use the turns as recorded" else "Rebuild turns from the raw log") }
         }
     }
 

@@ -56,6 +56,7 @@ class ForgotStop(private val cfg: Config = Config()) {
     private var alts = ArrayDeque<Pair<Long, Double>>()
     private var quietUntil = Long.MIN_VALUE
     private var slowSince = -1L
+    private var slowLast = -1L
     /** Ends of stretches of standing or walking, and whether there was a lift nearby. */
     private val pauses = ArrayDeque<Pair<Long, Boolean>>()
     private var lastNear = -1L
@@ -72,9 +73,9 @@ class ForgotStop(private val cfg: Config = Config()) {
         val a = anchor
         if (a == null || Geo.distanceM(a.lat, a.lon, f.lat, f.lon) > cfg.stillM) anchor = At(t, f.lat, f.lon)
 
-        if (f.speedMps < cfg.slowMps) { if (slowSince < 0) slowSince = t }
+        if (f.speedMps < cfg.slowMps) { if (slowSince < 0) slowSince = t; slowLast = t }
         else {
-            if (slowSince >= 0 && t - slowSince >= cfg.pauseMs) { pauses.addLast(t to (liftM <= cfg.parkM)); while (pauses.size > 60) pauses.removeFirst() }
+            if (slowSince >= 0 && t - slowSince >= cfg.pauseMs) { pauses.addLast(slowLast to (liftM <= cfg.parkM)); while (pauses.size > 60) pauses.removeFirst() }
             slowSince = -1
         }
 

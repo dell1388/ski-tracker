@@ -66,6 +66,8 @@ data class SessionSummary(
     val airs: List<Jump> = emptyList(),
     /** The day's segments once some were set by hand (see [Edits]); null = worked out by [Timeline]. */
     val spans: List<Span>? = null,
+    /** Every wipeout the sensors saw, also outside runs (see [WipeoutDetector] and [wipeouts]). */
+    val falls: List<Wipeout> = emptyList(),
 ) {
     /** Turn and g-force data exists for this day. */
     val hasMotion: Boolean get() = !force.isEmpty
@@ -74,6 +76,8 @@ data class SessionSummary(
 
     val runCount: Int get() = runs.size
     val liftCount: Int get() = lifts.size
+    /** When the day's first lift ride began, not the line before it; null without a lift. */
+    val firstLiftMs: Long? get() = lifts.minOfOrNull { it.startMs }
     val totalVerticalM: Double get() = runs.sumOf { it.verticalM }
     val liftVerticalM: Double get() = lifts.sumOf { it.verticalM }
     val runDistanceM: Double get() = runs.sumOf { it.distanceM }
@@ -103,6 +107,12 @@ data class SessionSummary(
     val longestAirS: Double get() = jumps.maxOfOrNull { it.airtimeS } ?: 0.0
     val maxLandingG: Double get() = jumps.maxOfOrNull { it.landingG } ?: 0.0
 
+    /** Falls while skiing. Lifts stop with a jolt too, so nothing outside runs counts. */
+    val wipeouts: List<Wipeout> get() = falls.filter { f -> runs.any { f in it } }
+    fun wipeoutsIn(leg: Leg): List<Wipeout> = falls.filter { it in leg }
+    /** A run's end is where the speed ran out, which GPS can place a little before the jolt. */
+    private operator fun Leg.contains(f: Wipeout) = f.tMs in startMs..endMs + 2_000
+
     companion object {
         fun empty(startMs: Long = 0L) =
             SessionSummary(startMs, startMs, emptyList(), emptyList(), AltitudeSource.GPS)
@@ -130,6 +140,7 @@ data class SessionSummary(
                 force = ForceTrace(LongArray(force.size) { force[it].first }, FloatArray(force.size) { force[it].second }, FloatArray(force.size) { force[it].third }),
                 pauses = p.zipWithNext().mapNotNull { (a, b) -> if (b.startMs > a.endMs) a.endMs..b.startMs else null },
                 airs = p.flatMap { it.airs },
+                falls = p.flatMap { it.falls }.let { f -> if (tidy) f else f.sortedBy { it.tMs } },
             )
         }
     }

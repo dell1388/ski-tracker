@@ -206,7 +206,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     fun start(force: Boolean) {
         val now = SetupStatus.read(ctx)
         when {
-            ctx.filesDir.usableSpace < TrackingService.START_FREE -> noRoom = true
+            !TrackingService.hasRoom(ctx) -> noRoom = true
             !now.canRecord -> askLocation.launch(
                 buildList {
                     add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -263,7 +263,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { noRoom = false },
             title = { Text("The phone is full") },
-            text = { Text("There's only ${ctx.filesDir.usableSpace / 1_000_000} MB left, too little to record a day. Free up some space first.") },
+            text = { Text("There's too little room left to record a day. Free up some space first, 200 MB or more.") },
             confirmButton = { TextButton(onClick = { noRoom = false }) { Text("OK") } },
         )
     }
@@ -363,6 +363,10 @@ private fun LiveHeader(units: Units, onStop: () -> Unit) {
             Storage.LOW -> Notice("Phone is nearly full", "Free up some space so the recording can go on.")
             Storage.OK -> Unit
         }
+        if (live.motionLostMs > 0) Notice(
+            "No turns since ${SessionStore.clock(live.motionLostMs)}",
+            "The phone sends no motion readings. Runs are still recorded. If this stays, restarting the phone may help.",
+        )
         live.ask?.let { a ->
             Notice("Still skiing?", if (a.why == dev.skitracker.core.ForgotStop.Why.DRIVING) "It looks like you're driving." else "Nothing has moved since ${SessionStore.clock(a.sinceMs)}.") {
                 Button(onClick = { TrackingService.stop(ctx, a.sinceMs) }) { Text("End day at ${SessionStore.clock(a.sinceMs)}") }

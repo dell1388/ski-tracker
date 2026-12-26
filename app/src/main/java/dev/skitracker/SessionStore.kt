@@ -9,6 +9,7 @@ import dev.skitracker.core.Edit
 import dev.skitracker.core.Edits
 import dev.skitracker.core.Gpx
 import dev.skitracker.core.LastOnes
+import dev.skitracker.core.MotionRebuild
 import dev.skitracker.core.MotionSample
 import dev.skitracker.core.SafeFile
 import dev.skitracker.core.SessionCsv
@@ -35,6 +36,8 @@ object SessionStore {
     const val BARO = "baro.csv"
     const val JUMPS = "jumps.csv"
     const val MOTION = "motion.csv"
+    /** Made again from the raw log (see [rebuildMotion]); used instead of [MOTION], which stays as it was. */
+    const val MOTION_RAW = "motion-raw.csv"
     const val RAW = "raw.bin.gz"
 
     /** The last days opened in full. Never more: a season of them doesn't fit in memory. */
@@ -136,7 +139,7 @@ object SessionStore {
     private fun recipe(ctx: Context, id: String): String = buildString {
         append(BuildInfo.code(ctx))
         fun add(f: File) { append('|'); if (f.exists()) append(f.length()).append('@').append(f.lastModified()) }
-        for (p in parts(ctx, id)) { append('/').append(p.name); for (n in listOf(GPS, BARO, JUMPS, MOTION)) add(File(p, n)) }
+        for (p in parts(ctx, id)) { append('/').append(p.name); for (n in listOf(GPS, BARO, JUMPS, MOTION, MOTION_RAW)) add(File(p, n)) }
         add(File(dir(ctx, id), EDITS)); add(File(dir(ctx, id), "pistes.json"))
     }
 
@@ -167,13 +170,54 @@ object SessionStore {
             SessionCsv.read(File(dir, GPS), SessionCsv::parseGps),
             SessionCsv.read(File(dir, BARO), SessionCsv::parseBaro),
             SessionCsv.read(File(dir, JUMPS), SessionCsv::parseJumps),
-            SessionCsv.read(File(dir, MOTION), SessionCsv::parseMotion),
+            partMotion(dir),
         )
+    }
+
+    private fun partMotion(dir: File): List<MotionSample> =
+        SessionCsv.read(File(dir, MOTION_RAW).takeIf { it.exists() } ?: File(dir, MOTION), SessionCsv::parseMotion)
+
+    /** True if the day's turns come from its raw logs. */
+    fun motionRebuilt(ctx: Context, id: String): Boolean = parts(ctx, id).any { File(it, MOTION_RAW).exists() }
+
+    /**
+     * Works out turns and g-force again from the raw logs, for a day the recorder lost some. Goes into
+     * a file of its own, so nothing recorded is touched and [dropRebuilt] undoes it. Blocking; throws
+     * if the phone is full or a log can't be read, with the day as it was.
+     */
+    fun rebuildMotion(ctx: Context, id: String) = heavy {
+        val done = ArrayList<Pair<File, File>>()
+        try {
+            for (p in parts(ctx, id)) {
+                val logs = rawIn(p)
+                if (logs.isEmpty()) continue
+                val m = MotionRebuild.merge(
+                    SessionCsv.read(File(p, MOTION), SessionCsv::parseMotion),
+                    MotionRebuild.fromRaw(logs.map { f -> { f.inputStream() } }),
+                )
+                val tmp = File(p, "$MOTION_RAW.tmp")
+                done += tmp to File(p, MOTION_RAW)
+                tmp.bufferedWriter().use { w ->
+                    w.write(SessionCsv.MOTION_HEADER); w.newLine()
+                    m.forEach { w.write(SessionCsv.motionLine(it)); w.newLine() }
+                }
+            }
+            for ((tmp, f) in done) if (!tmp.renameTo(f)) throw java.io.IOException("Can't write ${f.name}")
+        } finally {
+            done.forEach { it.first.delete() }
+            cache.remove(id)
+        }
+    }
+
+    /** Back to the turns as they were recorded. */
+    fun dropRebuilt(ctx: Context, id: String) {
+        parts(ctx, id).forEach { File(it, MOTION_RAW).delete() }
+        cache.remove(id)
     }
 
     /** The day's motion slices, for shaping the map line. Empty for days recorded before 0.15. */
     fun motion(ctx: Context, id: String): List<MotionSample> =
-        parts(ctx, id).flatMap { p -> SessionCsv.read(File(p, MOTION), SessionCsv::parseMotion) }
+        parts(ctx, id).flatMap(::partMotion)
 
     // ---- demo days ---------------------------------------------------------------------
     private const val DEMO_MARK = "demo"
@@ -258,9 +302,10 @@ object SessionStore {
     private val RAW_NAME = Regex("raw(-(\\d+))?\\.bin\\.gz")
 
     /** The day's raw sensor logs, first to last. */
-    fun rawFiles(ctx: Context, id: String): List<File> = parts(ctx, id).flatMap { p ->
-        p.listFiles { f -> f.isFile && f.length() > 0 && RAW_NAME.matches(f.name) }.orEmpty().sortedBy { rawStart(it) }
-    }
+    fun rawFiles(ctx: Context, id: String): List<File> = parts(ctx, id).flatMap(::rawIn)
+
+    private fun rawIn(part: File): List<File> =
+        part.listFiles { f -> f.isFile && f.length() > 0 && RAW_NAME.matches(f.name) }.orEmpty().sortedBy { rawStart(it) }
 
     /** When a raw log was started. */
     fun rawStart(f: File): Long =
