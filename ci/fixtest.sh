@@ -7,7 +7,7 @@ pid() { sh_ pidof $P; }
 grant() { for p in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION ACCESS_BACKGROUND_LOCATION POST_NOTIFICATIONS; do adb shell pm grant $P android.permission.$p 2>/dev/null; done; adb shell dumpsys deviceidle whitelist +$P >/dev/null; }
 prefs() { adb shell am force-stop $P; adb shell "U=\$(stat -c %u /data/data/$P); mkdir -p /data/data/$P/shared_prefs; echo '<map>$1</map>' > /data/data/$P/shared_prefs/settings.xml; chown -R \$U:\$U /data/data/$P/shared_prefs; restorecon -R /data/data/$P/shared_prefs"; }
 RAWON='<boolean name="raw_log" value="true" />'
-own_() { adb shell "chown -R \$(stat -c %u:%g /data/data/$P/files) $S; restorecon -R $S"; }
+own_() { adb shell "chown -R \$(stat -c %u:%g /data/data/$P) /data/data/$P/files; restorecon -R /data/data/$P/files" >/dev/null 2>&1; }
 open_() { adb shell am start -W -n $P/.MainActivity >/dev/null; sleep 4; }
 start() { open_; adb shell am start-foreground-service -n $P/.TrackingService >/dev/null; sleep 2; }
 stop() { adb shell am startservice -n $P/.TrackingService -a dev.skitracker.STOP >/dev/null; sleep 4; }
@@ -92,7 +92,7 @@ sw; sleep 5; Z2=$(sh_ "stat -c %s $F1"); sleep 12; ok "$(sh_ "stat -c %s $F1")" 
 sh_ "ls -l $D"; for f in $(sh_ "ls $S/*/*.gz"); do adb pull $f r.gz >/dev/null; python3 -I tools/raw_to_csv.py r.gz out >/dev/null; wc -l out/accel.csv; H=$(sh_ sha256sum $f | cut -d' ' -f1); yes_ "sh_ sha256sum $D/* | grep -q $H" "same file in Download"; done; crash ;;
 full)
 feed; prefs "$RAWON"
-say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-105*1024)*1024 )) /data/local/tmp/fill; sleep 15; sh_ df -k /data | tail -1; sh_ mount | grep ' /data ' | cut -c1-60; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; adb shell rm -f /data/local/tmp/fill; sleep 13; yes_ "! notes | grep -q 'nearly full'" "goes away"; stop; gone
+say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-160*1024)*1024 )) /data/local/tmp/fill; sleep 15; sh_ df -k /data | tail -1; sh_ mount | grep ' /data ' | cut -c1-60; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; adb shell rm -f /data/local/tmp/fill; sleep 13; yes_ "! notes | grep -q 'nearly full'" "goes away"; stop; gone
 say "4. phone completely full while recording"
 start; sleep 25; X=$(pid); M0=$(lines motion.csv)
 fill() { F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-20*1024)*1024 )) /data/local/tmp/fill; adb shell "dd if=/dev/zero of=/data/local/tmp/fill2 bs=65536 2>/dev/null"; adb shell "dd if=/dev/zero of=/data/local/tmp/fill3 bs=4096 2>/dev/null"; sh_ df -k /data | tail -1; }
@@ -133,7 +133,7 @@ gone; prefs "$RAWON"; start; sleep 20; D0=$(sh_ ls $S); adb shell settings put g
 backup)
 say "7. Android's own backup"
 adb shell bmgr enable true; adb shell bmgr transport com.android.localtransport/.LocalTransport; adb shell settings put secure backup_local_transport_parameters 'is_encrypted=true'
-seed 1 30; adb shell "for d in \$(ls -d $S/* | tail -3); do dd if=/dev/urandom of=\$d/raw.bin.gz bs=1048576 count=30 2>/dev/null; done; mkdir -p /data/data/$P/files/tiles/x; dd if=/dev/urandom of=/data/data/$P/files/tiles/x/1.png bs=1048576 count=20 2>/dev/null; mkdir $S/\$(ls $S | tail -1)/part-5; echo hi > $S/\$(ls $S | tail -1)/part-5/gps.csv; echo 'trim 1 2' > $S/\$(ls $S | tail -1)/edits.txt"; own_; adb shell "chown -R \$(stat -c %u:%g /data/data/$P/files) /data/data/$P/files/tiles"
+seed 1 30; adb shell "for d in \$(ls -d $S/* | tail -3); do dd if=/dev/urandom of=\$d/raw.bin.gz bs=1048576 count=30 2>/dev/null; done; mkdir -p /data/data/$P/files/tiles/x; dd if=/dev/urandom of=/data/data/$P/files/tiles/x/1.png bs=1048576 count=20 2>/dev/null; mkdir $S/\$(ls $S | tail -1)/part-5; echo hi > $S/\$(ls $S | tail -1)/part-5/gps.csv; echo 'trim 1 2' > $S/\$(ls $S | tail -1)/edits.txt"; own_; adb shell "chown -R \$(stat -c %u:%g /data/data/$P) /data/data/$P/files/tiles"
 prefs "$RAWON"; open_; adb shell input keyevent 3; sleep 3; echo "on the phone: $(sh_ du -sm /data/data/$P/files | cut -f1) MB, $(sh_ "ls $S | wc -l") days"
 adb logcat -c; R=$(sh_ bmgr backupnow $P); echo "$R" | tail -3; adb logcat -d | grep -E 'Frostbyte|[Qq]uota' | cut -c1-200 | tail -5; yes_ "echo \"\$R\" | grep -q \"$P with result: Success\"" "backup works"
 yes_ "[ -z \"\$(sh_ ls /data/data/$P/files/backup)\" ]" "nothing left behind"
