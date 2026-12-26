@@ -186,14 +186,14 @@ for k in 1 2 3; do adb shell input keyevent 4 >/dev/null; done; open_; tap Seaso
 start; sleep 20; stop; ok "$(sh_ "ls $S | wc -l")" 5 "recording again adds to today"; crash
 yes_ "sh_ cat /data/data/$P/shared_prefs/settings.xml | grep -q raw_log" "settings kept" ;;
 turns)
-turnn() { tap Days; sleep 8; tap '16 runs[^"]*'; sleep 5; N=; for k in $(seq 9); do look; N=$(echo "$T" | grep -oE '\|Turns\|[0-9,]+' | head -1 | tr -dc 0-9); [ -n "$N" ] && break; adb shell input swipe 500 1600 500 900 300; sleep 1; done; }
+turnn() { tap Days; sleep 8; tap '16 runs[^"]*'; sleep 5; N=; for k in $(seq 26); do look; echo "$T" | grep -q "Time at speed" && [ -z "$SG" ] && [ -f new.on ] && { adb shell input swipe 500 1500 500 1000 300; shot speedgraph; SG=1; }; N=$(echo "$T" | grep -oE '\|Turns\|[0-9,]+' | head -1 | tr -dc 0-9); [ -n "$N" ] && break; adb shell input swipe 500 1600 500 900 300; sleep 1; done; }
 say "T1. a 0.21.0 day whose gyroscope paused once"
 adb install kit/old.apk; grant; adb shell "mkdir -p $S"; own_; seed 1 1; RD=$(sh_ "ls $S | head -1")
 adb shell "cd $S/$RD; cp motion.csv /data/local/tmp/whole.csv"
 open_; turnn; ALL=$N; adb shell am force-stop $P
 adb shell "cd $S/$RD; n=\$(wc -l < motion.csv); awk -F, -v h=\$((n/2)) 'BEGIN{OFS=\",\"} NR==h||NR==h+1{\$2=\"\"}{print}' /data/local/tmp/whole.csv > motion.csv; touch motion.csv"; own_
 open_; turnn; HOLE=$N; look "0.21.0 with a hole" 500; adb shell am force-stop $P; H=$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")
-adb install -r kit/new.apk; open_; turnn; look "0.22.0" 500; echo "turns: whole $ALL, 0.21.0 with a hole $HOLE, 0.22.0 $N"
+adb install -r kit/new.apk; touch new.on; open_; turnn; look "0.22.0" 500; shot turnsafter; echo "turns: whole $ALL, 0.21.0 with a hole $HOLE, 0.22.0 $N"
 yes_ "[ ${HOLE:-0} -gt 0 ] && [ $((${HOLE:-0}*10)) -lt $((${ALL:-0}*8)) ]" "0.21.0 loses the turns after the hole"; yes_ "[ $((${N:-0}+4)) -ge ${ALL:-9999} ]" "0.22.0 shows them"
 ok "$(sh_ "cd $S && find . -type f | sort | xargs sha256sum")" "$H" "the day's files untouched"; crash
 say "T1b. first lift"
