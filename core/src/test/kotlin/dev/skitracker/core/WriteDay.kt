@@ -24,6 +24,14 @@ class WriteDay {
             // The branch's own core may not know firstLiftMs yet.
             val l = SkiAnalyzer.analyze(d.gps.filter { it.tMs <= end }, d.baro.filter { it.tMs <= end }).lifts.minOf { it.startMs }
             File(dir, "first.txt").writeText("$l")
+            // The same day with one hard blow right before one of its own stops on a run.
+            val gps = d.gps.filter { it.tMs <= end }; val baro = d.baro.filter { it.tMs <= end }; val m = d.motion.filter { it.tMs <= end }
+            val clean = SkiAnalyzer.analyze(gps, baro, motion = m); check(clean.wipeouts.isEmpty())
+            val stops = clean.track.indices.filter { i -> i > 6 && clean.track[i].speedMps < 1 && clean.track[i - 3].speedMps > 4 && clean.runs.any { clean.track[i].tMs in it.startMs + 60_000..it.endMs - 30_000 } }
+            val (t, f) = stops.asSequence().map { clean.track[it - 3].tMs }.map { t -> t to m.indexOfFirst { it.tMs >= t }.let { k -> m.mapIndexed { i, x -> if (i == k) x.copy(peakG = x.loadG + 6) else x } } }
+                .first { (_, f) -> SkiAnalyzer.analyze(gps, baro, motion = f).wipeouts.size == 1 }
+            File(dir, "fall.csv").printWriter().use { w -> w.println(SessionCsv.MOTION_HEADER); f.forEach { w.println(SessionCsv.motionLine(it)) } }
+            File(dir, "fall.txt").writeText("${SkiAnalyzer.analyze(gps, baro, motion = SessionCsv.parseMotion(f.map(SessionCsv::motionLine).asSequence())).wipeouts.single().tMs} $t")
         }
     }
 }

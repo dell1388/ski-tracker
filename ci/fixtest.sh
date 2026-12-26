@@ -196,6 +196,14 @@ E=$(( $(cat kit/day1/first.txt) - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) + 
 adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; look "day" 500; shot firstlift; F=$(echo "$T" | tr '\n' '|' | grep -oE '\|First lift\|[^|]+' | cut -d'|' -f3)
 echo "shown '$F', worked out $W"; yes_ "echo '$F' | grep -q '^$W'" "first lift time"
 adb shell input keyevent 4; tap Record; start; sleep 40; look "recording" 700; shot recording; yes_ "echo \"\$T\" | tr '\n' '|' | grep -qF '|First lift|–'" "a dash while recording without a lift"; stop; crash
+say "T1c. a wipeout in a day recorded before 0.22.0"
+wipes() { echo "$T" | grep -oE '\|Wipeouts\|[0-9–]+' | head -1 | cut -d'|' -f3; }
+adb shell am force-stop $P; open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; echo "before: $(wipes)"
+ok "$(wipes)" 0 "none without a fall"; adb shell am force-stop $P
+O=$(( RD - $(sed -n 2p kit/day1/gps.csv | cut -d, -f1) )); awk -F, -v o=$O 'BEGIN{OFS=","} NR==1{print;next}{$1=sprintf("%.0f",$1+o);print}' kit/day1/fall.csv > fall.csv; adb push fall.csv /data/local/tmp/ >/dev/null; adb shell "cat /data/local/tmp/fall.csv > $S/$RD/motion.csv"; own_
+W=$(sh_ "date -d @$(( ($(cut -d' ' -f1 kit/day1/fall.txt) + O) / 1000 )) +%I:%M" | sed 's/^0//'); open_; tap Days; sleep 6; adb shell input tap 540 600; sleep 8; down_to '\|Wipeouts\|[0-9–]' 4; shot wipeoutcount
+ok "$(wipes)" 1 "one counted"; down_to "$W [AP]M · Run" 6; look list 600; shot wipeouts; yes_ "has '$W [AP]M · Run'" "listed at $W"
+L=$(echo "$T" | tr '|' '\n' | grep -m1 "$W [AP]M · Run"); tap "$L"; sleep 4; down_to '\|Wipeouts\|[0-9–]' 5; shot wipeoutrun; ok "$(wipes)" 1 "on its run"; crash
 say "T2. gyroscope stuck, then fine"
 gone; feed; prefs "$RAWON"; start; adb emu sensor set gyroscope 0:0:0; sleep 95; open_; look stuck 500; yes_ "has 'No turns since'" "says so"; yes_ alive "recording goes on"; adb logcat -d | grep 'switched it on again' | tail -3
 ( while true; do adb emu sensor set gyroscope 0.$RANDOM:-0.$RANDOM:0.$RANDOM >/dev/null 2>&1; sleep 0.2; done ) & GY=$!
