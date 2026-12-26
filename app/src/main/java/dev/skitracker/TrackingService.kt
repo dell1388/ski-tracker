@@ -575,7 +575,7 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         val free = filesDir.usableSpace
         val now = when {
             !ok || unsaved.isNotEmpty() -> Storage.FULL
-            free < LOW_FREE || (before != Storage.OK && free < 2 * LOW_FREE) -> Storage.LOW
+            free < LOW_FREE || (before != Storage.OK && free < LOW_FREE * 5 / 4) -> Storage.LOW
             else -> Storage.OK
         }
         if (now == before) return
@@ -695,10 +695,23 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val REFRESH_MS = 10_000L
         private const val STATS_MS = 30_000L
         private const val RAW_MIN_FREE = 250L * 1024 * 1024
-        /** A day takes 5 to 30 MB. */
-        private const val LOW_FREE = 120L * 1024 * 1024
-        /** Less room than this and a recording isn't started. */
-        const val START_FREE = 60L * 1024 * 1024
+        /** A day takes 5 to 30 MB, but Android can refuse apps the last 100 MB or so. */
+        private const val LOW_FREE = 200L * 1024 * 1024
+        private const val START_FREE = 60L * 1024 * 1024
+
+        /** Whether there's room to start: some space left, and Android really lets the app use it. */
+        fun hasRoom(ctx: Context): Boolean {
+            if (ctx.filesDir.usableSpace < START_FREE) return false
+            val f = File(ctx.noBackupFilesDir, "room")
+            return try {
+                FileOutputStream(f).use { it.write(ByteArray(1024 * 1024)); it.fd.sync() }
+                true
+            } catch (_: java.io.IOException) {
+                false
+            } finally {
+                f.delete()
+            }
+        }
         private const val WAKE_MS = 30 * 60_000L
         private const val GPS_INTERVAL_MS = 200L
         private const val SLOW_GPS_MS = 2000L

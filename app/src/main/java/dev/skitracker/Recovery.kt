@@ -25,7 +25,8 @@ import java.time.ZoneId
  */
 object Recovery {
     private const val AUTO_MS = 30 * 60_000L
-    const val ALARM_MS = 10 * 60_000L
+    /** How far ahead the alarm is kept: Android's own restart waits longer after every kill, up to many minutes. */
+    const val ALARM_MS = 150_000L
 
     /** A recording that never got its Stop. [lastMs] is when it was last known to run. */
     data class Cut(val day: String, val startMs: Long, val lastMs: Long)
@@ -95,8 +96,11 @@ object Recovery {
     /** Moves the alarm ahead; it only ever goes off if the recorder is no longer there to do that. */
     fun arm(ctx: Context) {
         runCatching {
-            ctx.getSystemService(AlarmManager::class.java)
-                .setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + ALARM_MS, alarm(ctx))
+            val am = ctx.getSystemService(AlarmManager::class.java)
+            val at = SystemClock.elapsedRealtime() + ALARM_MS
+            // On time needs no permission of its own once the battery setting is Unrestricted.
+            if (Build.VERSION.SDK_INT < 31 || am.canScheduleExactAlarms()) am.setExactAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarm(ctx))
+            else am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, alarm(ctx))
         }
     }
 }
