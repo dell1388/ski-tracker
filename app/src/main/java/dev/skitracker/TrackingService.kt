@@ -724,8 +724,8 @@ class TrackingService : Service(), SensorEventListener, LocationListener {
         private const val REFRESH_MS = 10_000L
         private const val STATS_MS = 30_000L
         private const val RAW_MIN_FREE = 250L * 1024 * 1024
-        /** A day takes 5 to 30 MB, but Android can refuse apps the last 100 MB or so. */
-        private const val LOW_FREE = 200L * 1024 * 1024
+        /** A day takes 5 to 30 MB, but Android can refuse apps the last 150 MB or so. */
+        private const val LOW_FREE = 300L * 1024 * 1024
         private const val START_FREE = 60L * 1024 * 1024
 
         /** Whether there's room to start: some space left, and Android really lets the app use it. */
