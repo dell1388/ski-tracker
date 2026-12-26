@@ -249,4 +249,11 @@ object Cloud {
 
 object BuildInfo {
     var VERSION = "?"
+
+    @Volatile private var code = 0L
+    /** The app's version code. */
+    fun code(ctx: Context): Long {
+        if (code == 0L) code = runCatching { androidx.core.content.pm.PackageInfoCompat.getLongVersionCode(ctx.packageManager.getPackageInfo(ctx.packageName, 0)) }.getOrDefault(0L)
+        return code
+    }
 }

@@ -35,7 +35,7 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
                 trail?.primary?.detail?.let { Text("● ", color = difficultyColor(it)) }
                 Text("Run ${run.no}" + (trail?.label?.let { " · $it" } ?: ""), fontWeight = FontWeight.SemiBold)
             }
-            Text("${SessionStore.clock(leg.startMs)} – ${SessionStore.clock(leg.endMs)}", color = Palette.muted, fontSize = 13.sp)
+            Text("${dayClock(leg.startMs)} – ${dayClock(leg.endMs)}", color = Palette.muted, fontSize = 13.sp)
         }
         item {
             StatGrid(
@@ -50,7 +50,7 @@ internal fun RunScreen(id: String, s: SessionSummary, run: RunInsight, trail: Le
                     "Vert / min" to units.alt(run.verticalPerMin),
                     "Jumps" to "${leg.jumps.size}",
                     "Best air" to (leg.jumps.maxOfOrNull { it.airtimeS }?.let { "%.2f s".format(it) } ?: "–"),
-                ) + if (s.hasMotion) motionTiles(turns, units) else emptyList(),
+                ) + if (s.hasMotion) listOf("Wipeouts" to "${s.wipeoutsIn(leg).size}") + motionTiles(turns, units) else emptyList(),
             )
         }
         item {

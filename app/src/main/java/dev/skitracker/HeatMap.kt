@@ -72,7 +72,7 @@ internal fun SeasonHeatMap(s: SeasonSummary, units: Units) {
     val mountains by produceState<List<Mountain>>(emptyList(), s) { value = withContext(Dispatchers.Default) { Mountains.group(s.days) } }
     var pick by remember(s) { mutableIntStateOf(0) }
     val m = mountains.getOrNull(pick) ?: return
-    fun name(m: Mountain) = m.name ?: ("Unnamed, " + SessionStore.shortDay(m.days.first().summary.startMs))
+    fun name(m: Mountain) = m.name ?: ("Unnamed, " + SessionStore.shortDay(m.days.first().summary.startMs, m.days.first().zone))
     var mode by remember { mutableStateOf(HeatMode.RUNS) }
     val grid by produceState<HeatGrid?>(null, m) { value = null; value = withContext(Dispatchers.Default) { HeatGrid.of(m.days) } }
 
@@ -185,7 +185,7 @@ private fun HeatCanvas(g: HeatGrid, mode: HeatMode, units: Units, tilesOn: Boole
         color = if (cell == null) Palette.muted else Color.Unspecified, fontWeight = if (cell == null) null else FontWeight.SemiBold,
     )
     Text(
-        cell?.let { "avg ${units.speed(it.avgSpeedMps)} · top ${units.speed(it.topSpeedMps)} · last ${SessionStore.shortDay(it.lastMs)}" }
+        cell?.let { "avg ${units.speed(it.avgSpeedMps)} · top ${units.speed(it.topSpeedMps)} · last ${SessionStore.shortDay(it.lastMs, it.zone)}" }
             ?: "Pinch to zoom, double-tap to fit",
         color = Palette.muted, fontSize = 13.sp, maxLines = 1,
     )

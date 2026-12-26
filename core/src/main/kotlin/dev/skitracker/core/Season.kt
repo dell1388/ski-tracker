@@ -10,7 +10,16 @@ data class DayRecord(
     val trails: List<LegTrails?>? = null,
     /** Ski area name, from the cached map data. */
     val area: String? = null,
-)
+    /** The time zone it was recorded in; null for days from before 0.22, which follow the phone's. */
+    val zone: ZoneId? = null,
+    /** Set when [summary] came without its track, to save memory (see [DayDigest]). */
+    val digest: DayDigest? = null,
+) {
+    val zoneOrHere: ZoneId get() = zone ?: ZoneId.systemDefault()
+
+    /** The summary with at least the points of its runs. May read from storage: not for the main thread. */
+    fun withTrack(): SessionSummary = digest?.let { summary.copy(track = it.track()) } ?: summary
+}
 
 /** A single run, located in the season. */
 data class RunRef(
@@ -21,6 +30,7 @@ data class RunRef(
     val leg: Leg,
     val trail: String?,
     val trailDetail: String?,
+    val zone: ZoneId? = null,
 )
 
 /** All runs on one named trail across the season, oldest first. */
@@ -70,7 +80,7 @@ object Season {
 
     /** Seasons newest first. */
     fun bySeason(days: List<DayRecord>, zone: ZoneId = ZoneId.systemDefault()): List<SeasonSummary> =
-        days.groupBy { label(it.summary.startMs, zone) }
+        days.groupBy { label(it.summary.startMs, it.zone ?: zone) }
             .toSortedMap(compareByDescending { it })
             .map { (label, d) -> summarize(label, d) }
 
@@ -83,7 +93,7 @@ object Season {
                 if (leg.type != LegType.RUN) continue
                 n++
                 val primary = day.trails?.getOrNull(i)?.primary
-                runs += RunRef(day.id, day.summary.startMs, n, leg, primary?.name, primary?.detail)
+                runs += RunRef(day.id, day.summary.startMs, n, leg, primary?.name, primary?.detail, day.zone)
             }
         }
         val trails = runs

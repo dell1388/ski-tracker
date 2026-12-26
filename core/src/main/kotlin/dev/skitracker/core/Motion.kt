@@ -1,6 +1,8 @@
 package dev.skitracker.core
 
+import java.io.InputStream
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -38,6 +40,9 @@ class MotionProcessor(private val cfg: Config = Config(), private val hasGyro: B
         val peakSamples: Int = 3,
         /** Silence longer than this starts over (sensor was off). */
         val gapMs: Long = 500,
+        /** Beyond what any phone's sensor measures: a broken reading, m/s² and rad/s. */
+        val maxAccel: Double = 1000.0,
+        val maxGyro: Double = 100.0,
     )
 
     private val up = DoubleArray(3)
@@ -68,11 +73,16 @@ class MotionProcessor(private val cfg: Config = Config(), private val hasGyro: B
         yawSum = 0.0; yawS = 0.0; loadSum = 0.0; loadN = 0; peak = 0.0
     }
 
+    /** False for readings that aren't numbers or can't be true. One of them in the running averages would spoil them for good. */
+    private fun sane(x: Double, y: Double, z: Double, max: Double) = abs(x) <= max && abs(y) <= max && abs(z) <= max
+
     /** Rotation rate in rad/s, phone axes. */
     fun onGyro(tUs: Long, x: Double, y: Double, z: Double) {
+        if (!sane(x, y, z, cfg.maxGyro)) return
         val dt = (tUs - lastGyroUs) / 1e6
         val fresh = lastGyroUs >= 0 && dt > 0 && dt * 1000 <= cfg.gapMs
-        if (lastGyroUs in 0 until tUs || lastGyroUs < 0) lastGyroUs = tUs
+        // Far back in time means the one before was stamped wrong: go on from here, don't wait for the clock to get there.
+        if (lastGyroUs < tUs || -dt * 1000 > cfg.gapMs) lastGyroUs = tUs
         if (!fresh || upAgeS <= 0) return
         // Fixed-in-the-world vectors turn the opposite way as seen from the phone.
         rotate(up, x, y, z, -dt); rotate(lp1, x, y, z, -dt); rotate(lp2, x, y, z, -dt)
@@ -84,10 +94,12 @@ class MotionProcessor(private val cfg: Config = Config(), private val hasGyro: B
 
     /** Accelerometer in m/s², gravity included. Returns a finished slice now and then. */
     fun onAccel(tUs: Long, x: Double, y: Double, z: Double): MotionSample? {
+        if (!sane(x, y, z, cfg.maxAccel)) return null
         val tMs = tUs / 1000
         val dt = (tUs - lastAccelUs) / 1e6
-        if (lastAccelUs >= 0 && (dt <= 0)) return null
-        if (lastAccelUs >= 0 && dt * 1000 > cfg.gapMs) reset()
+        if (lastAccelUs >= 0 && dt <= 0 && -dt * 1000 <= cfg.gapMs) return null
+        // A hole, or a time far off either way (see onGyro).
+        if (lastAccelUs >= 0 && abs(dt) * 1000 > cfg.gapMs) reset()
         val first = lastAccelUs < 0
         lastAccelUs = tUs
         val g = AirtimeDetector.G
@@ -146,12 +158,158 @@ class MotionProcessor(private val cfg: Config = Config(), private val hasGyro: B
         /** Runs a raw sensor log through the processor, for retuning on real days. */
         fun replay(records: List<RawLog.Record>, cfg: Config = Config()): List<MotionSample> {
             val vecs = records.filterIsInstance<RawLog.Vec>().sortedBy { it.tUs }
-            val p = MotionProcessor(cfg, hasGyro = vecs.any { it.type == RawLog.GYRO })
-            return vecs.mapNotNull { r ->
-                if (r.type == RawLog.GYRO) {
-                    p.onGyro(r.tUs, r.x.toDouble(), r.y.toDouble(), r.z.toDouble()); null
-                } else p.onAccel(r.tUs, r.x.toDouble(), r.y.toDouble(), r.z.toDouble())
-            }
+            val f = MotionFeed(cfg, hasGyro = vecs.any { it.type == RawLog.GYRO })
+            return vecs.flatMap { f.on(it) } + f.drain()
         }
     }
+}
+
+/**
+ * Puts the two sensors' readings back in the order they were taken before [MotionProcessor] gets
+ * them. A phone may hold readings back with the screen off and hand over a stretch of one sensor,
+ * then the same stretch of the other. Taken as they come, most slices would have no turning rate.
+ */
+class MotionFeed(cfg: MotionProcessor.Config = MotionProcessor.Config(), private val hasGyro: Boolean = true) {
+    private class R(val tUs: Long, val x: Double, val y: Double, val z: Double)
+
+    private val proc = MotionProcessor(cfg, hasGyro)
+    private val accel = ArrayDeque<R>()
+    private val gyro = ArrayDeque<R>()
+    private var accelUs = Long.MIN_VALUE
+    private var gyroUs = Long.MIN_VALUE
+
+    fun on(v: RawLog.Vec): List<MotionSample> =
+        if (v.type == RawLog.GYRO) onGyro(v.tUs, v.x.toDouble(), v.y.toDouble(), v.z.toDouble())
+        else onAccel(v.tUs, v.x.toDouble(), v.y.toDouble(), v.z.toDouble())
+
+    /** Rotation rate in rad/s. Returns the slices that are finished by it, usually none. */
+    fun onGyro(tUs: Long, x: Double, y: Double, z: Double): List<MotionSample> {
+        if (!hasGyro) return emptyList()
+        gyroUs = tUs
+        return add(gyro, R(tUs, x, y, z))
+    }
+
+    /** Accelerometer in m/s², gravity included. */
+    fun onAccel(tUs: Long, x: Double, y: Double, z: Double): List<MotionSample> {
+        accelUs = tUs
+        return add(accel, R(tUs, x, y, z))
+    }
+
+    private fun add(q: ArrayDeque<R>, r: R): List<MotionSample> {
+        // A sensor's own readings come in order, so a later time in front of this one was stamped wrong.
+        while (q.isNotEmpty() && q.last().tUs > r.tUs) q.removeLast()
+        q.addLast(r)
+        // Not the same clock, or one has been silent for long: nothing to put in order.
+        val apart = accelUs != Long.MIN_VALUE && gyroUs != Long.MIN_VALUE && abs(accelUs - gyroUs) > APART_US
+        return move(apart)
+    }
+
+    /** What's still waiting, when the recording ends. */
+    fun drain(): List<MotionSample> = move(true)
+
+    private fun move(all: Boolean): List<MotionSample> {
+        var out: ArrayList<MotionSample>? = null
+        while (true) {
+            val a = accel.firstOrNull()
+            val g = gyro.firstOrNull()
+            if (a == null && g == null) break
+            // With one sensor silent, the other waits for it only so long.
+            if (hasGyro && !all && (a == null || g == null)) {
+                val q = if (a == null) gyro else accel
+                if (q.last().tUs - q.first().tUs <= WAIT_US) break
+            }
+            if (a == null || (g != null && g.tUs <= a.tUs)) {
+                gyro.removeFirst().let { proc.onGyro(it.tUs, it.x, it.y, it.z) }
+            } else {
+                accel.removeFirst().let { proc.onAccel(it.tUs, it.x, it.y, it.z) }?.let { m -> (out ?: ArrayList<MotionSample>(4).also { out = it }) += m }
+            }
+        }
+        return out ?: emptyList()
+    }
+
+    private companion object { const val WAIT_US = 15_000_000L; const val APART_US = 60_000_000L }
+}
+
+/** Notices when the phone stops sending motion readings, or sends the same one over and over. Times are when readings arrive. */
+class MotionWatch(startMs: Long, hasAccel: Boolean, hasGyro: Boolean) {
+    enum class Which { ACCEL, GYRO }
+
+    private inner class One(val which: Which, var goodMs: Long, var fresh: Int = 0, var restartMs: Long = 0)
+
+    private val accel = if (hasAccel) One(Which.ACCEL, startMs) else null
+    private val gyro = if (hasGyro) One(Which.GYRO, startMs) else null
+    private var checkMs = startMs
+    private var gx = Double.NaN
+    private var gy = Double.NaN
+    private var gz = Double.NaN
+    /** Weakest and strongest acceleration since the gyroscope's reading last changed. */
+    private var lo = Double.MAX_VALUE
+    private var hi = 0.0
+
+    fun onAccel(x: Double, y: Double, z: Double) {
+        val a = sqrt(x * x + y * y + z * z)
+        if (a.isNaN()) return
+        accel?.let { it.fresh++ }
+        if (a < lo) lo = a
+        if (a > hi) hi = a
+    }
+
+    fun onGyro(x: Double, y: Double, z: Double) {
+        if (x.isNaN() || y.isNaN() || z.isNaN()) return
+        val same = x == gx && y == gy && z == gz
+        // Lying still it may well say 0, 0, 0 for hours; being shaken it can't.
+        if (same && hi - lo > SHAKEN) return
+        gyro?.let { it.fresh++ }
+        if (!same) { gx = x; gy = y; gz = z; lo = Double.MAX_VALUE; hi = 0.0 }
+    }
+
+    /** Call every 10 s or so. Returns the sensors to switch off and on again now. */
+    fun check(nowMs: Long): List<Which> {
+        val s = (nowMs - checkMs) / 1000.0
+        if (s < 1) return emptyList()
+        checkMs = nowMs
+        return listOfNotNull(accel, gyro).filter { o ->
+            if (o.fresh >= s * MIN_HZ) o.goodMs = nowMs
+            o.fresh = 0
+            (nowMs - o.goodMs >= SILENT_MS && nowMs - o.restartMs >= AGAIN_MS).also { if (it) o.restartMs = nowMs }
+        }.map { it.which }
+    }
+
+    /** Since when turns can't be counted; 0 while all is well or it may still be a hiccup. */
+    fun lostMs(): Long = listOfNotNull(accel, gyro).minOfOrNull { it.goodMs }?.takeIf { checkMs - it >= LOST_MS } ?: 0L
+
+    private companion object {
+        /** A turn can't be made out from fewer readings than this. */
+        const val MIN_HZ = 5
+        const val SHAKEN = 5.0
+        const val SILENT_MS = 20_000L
+        const val AGAIN_MS = 60_000L
+        const val LOST_MS = 60_000L
+    }
+}
+
+/** A day's motion slices made again from its raw logs, for stretches the recorder missed or got wrong. */
+object MotionRebuild {
+    /** [logs] are opened one after the other and read as they stream, so an 8 hour log fits in memory. */
+    fun fromRaw(logs: List<() -> InputStream>): List<MotionSample> = logs.flatMap { open ->
+        val f = MotionFeed()
+        val out = ArrayList<MotionSample>()
+        RawLog.each(open()) { if (it is RawLog.Vec) out += f.on(it) }
+        out += f.drain()
+        out
+    }
+
+    /** [rebuilt] where there is any, [recorded] for the rest of the day. */
+    fun merge(recorded: List<MotionSample>, rebuilt: List<MotionSample>): List<MotionSample> {
+        if (rebuilt.isEmpty()) return recorded
+        val r = rebuilt.sortedBy { it.tMs }
+        var i = 0
+        val keep = recorded.sortedBy { it.tMs }.filter { m ->
+            while (i < r.size && r[i].tMs < m.tMs - NEAR_MS) i++
+            i >= r.size || r[i].tMs > m.tMs + NEAR_MS
+        }
+        return (keep + r).sortedBy { it.tMs }
+    }
+
+    private const val NEAR_MS = 1000L
 }

@@ -56,6 +56,7 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -68,10 +69,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.skitracker.core.Cue
+import dev.skitracker.core.DayRecord
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.TurnStats
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -84,6 +87,18 @@ class MainActivity : ComponentActivity() {
         applicationContext.let { Thread({ RawCopy.rescan(it); PisteRepo.prefetchLifts(it) }, "ski-open").start() }
         handleSignIn(intent)
         setContent { SkiTheme { App() } }
+    }
+
+    /** Back in front: a recording that was cut off goes on. */
+    override fun onStart() {
+        super.onStart()
+        Recovery.check(applicationContext, visible = true)
+    }
+
+    /** Turning the phone or switching dark mode only redraws the page (see the manifest). */
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        enableEdgeToEdge()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -106,10 +121,10 @@ private fun App() {
     val ctx = LocalContext.current
     val live by TrackingState.state.collectAsStateWithLifecycle()
     var units by remember { mutableStateOf(Units.fromPrefs(ctx)) }
-    var tab by remember { mutableStateOf(Tab.RECORD) }
-    var openId by remember { mutableStateOf<String?>(null) }
-    var openRunNo by remember { mutableStateOf<Int?>(null) }
-    var editId by remember { mutableStateOf<String?>(null) }
+    var tab by rememberSaveable { mutableStateOf(Tab.RECORD) }
+    var openId by rememberSaveable { mutableStateOf<String?>(null) }
+    var openRunNo by rememberSaveable { mutableStateOf<Int?>(null) }
+    var editId by rememberSaveable { mutableStateOf<String?>(null) }
     // Where you were on the day's screen, for coming back from the editor.
     val screens = rememberSaveableStateHolder()
     // Season run list choices survive opening a day from it.
@@ -175,9 +190,13 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     val ctx = LocalContext.current
     val setup = rememberSetupStatus()
     var askSetup by remember { mutableStateOf(false) }
-    val lastDay by produceState<Pair<String, SessionSummary>?>(null, version) {
-        value = withContext(Dispatchers.IO) { SessionStore.list(ctx).firstOrNull()?.let { it to SessionStore.load(ctx, it) } }
+    val lastDay by produceState<DayRecord?>(null, version) {
+        value = withContext(Dispatchers.IO) { SessionStore.list(ctx).firstOrNull()?.let { SessionStore.record(ctx, it) } }
     }
+    val live by TrackingState.state.collectAsStateWithLifecycle()
+    var cut by remember { mutableStateOf(Recovery.cut(ctx)) }
+    LifecycleResumeEffect(version) { cut = Recovery.cut(ctx); onPauseOrDispose { } }
+    var noRoom by remember { mutableStateOf(false) }
     val today by produceState(false, version) { value = withContext(Dispatchers.IO) { SessionStore.dayFor(ctx, System.currentTimeMillis()) != null } }
     var resorts by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val askLocation = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -187,6 +206,7 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     fun start(force: Boolean) {
         val now = SetupStatus.read(ctx)
         when {
+            !TrackingService.hasRoom(ctx) -> noRoom = true
             !now.canRecord -> askLocation.launch(
                 buildList {
                     add(Manifest.permission.ACCESS_FINE_LOCATION)
@@ -207,6 +227,13 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         Text("Frostbyte", fontSize = 28.sp, fontWeight = FontWeight.Bold)
+        if (live.unsaved) Notice("Today isn't all saved yet", "The phone is full. Free up some space and the rest saves itself. Don't close Frostbyte before that.")
+        cut?.let { c ->
+            Notice("Recording stopped at ${SessionStore.clock(c.lastMs)}", "The app was closed while recording. What it had is saved.") {
+                Button(onClick = { cut = null; start(force = true) }) { Text("Go on recording") }
+                TextButton(onClick = { Recovery.end(ctx); cut = null }) { Text("The day is done") }
+            }
+        }
         Box(Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
             Button(
                 onClick = { start(force = false) },
@@ -226,10 +253,19 @@ private fun RecordTab(units: Units, version: Int, onOpen: (String) -> Unit) {
         )
         ResortCard(onOpen = { resorts = true })
         if (!setup.complete) SetupCard(setup)
-        lastDay?.let { (id, s) ->
+        lastDay?.let { d ->
             Text("Last day", fontWeight = FontWeight.SemiBold)
-            DayCard(s, units) { onOpen(id) }
+            DayCard(d, units) { onOpen(d.id) }
         }
+    }
+
+    if (noRoom) {
+        AlertDialog(
+            onDismissRequest = { noRoom = false },
+            title = { Text("The phone is full") },
+            text = { Text("There's too little room left to record a day. Free up some space first, 200 MB or more.") },
+            confirmButton = { TextButton(onClick = { noRoom = false }) { Text("OK") } },
+        )
     }
 
     if (askSetup) {
@@ -266,7 +302,22 @@ private fun LiveScreen(live: LiveState, units: Units) {
     val header: @Composable () -> Unit = remember(id, units) { { LiveHeader(units, onStop = { confirmStop = true }) } }
     DetailScreen(id, units, onBack = {}, onDeleted = {}, live = live.summary ?: remember(id) { SessionSummary.empty(live.startMs) }, liveHeader = header)
 
-    if (confirmStop) {
+    val ask = live.ask
+    if (confirmStop && ask != null) {
+        val at = SessionStore.clock(ask.sinceMs)
+        AlertDialog(
+            onDismissRequest = { confirmStop = false },
+            title = { Text("Stop recording?") },
+            text = { Text("The skiing seems to have ended at $at. End the day there to leave out what came after, like the drive home. Edit segments can undo it.") },
+            confirmButton = { TextButton(onClick = { confirmStop = false; TrackingService.stop(ctx, ask.sinceMs) }) { Text("End day at $at") } },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = { confirmStop = false }) { Text("Cancel") }
+                    TextButton(onClick = { confirmStop = false; TrackingService.stop(ctx) }) { Text("Keep it all") }
+                }
+            },
+        )
+    } else if (confirmStop) {
         AlertDialog(
             onDismissRequest = { confirmStop = false },
             title = { Text("Stop recording?") },
@@ -300,7 +351,29 @@ private fun LiveHeader(units: Units, onStop: () -> Unit) {
                 Text(units.speed(live.currentSpeedMps) + " · " + units.alt(live.currentAltM), fontSize = 18.sp)
             }
         }
-        val gpsText = if (live.gpsFixes == 0) "Waiting for GPS…" else "GPS ±${live.lastAccuracyM.toInt()} m"
+        when (live.gps) {
+            GpsTrouble.LOCATION_OFF -> Notice("Location is off", "Your runs aren't being recorded.") {
+                Button(onClick = { runCatching { ctx.startActivity(Alerts.locationSettings()) } }) { Text("Turn on") }
+            }
+            GpsTrouble.NO_GPS -> Notice("No GPS since ${SessionStore.clock(live.gpsLostMs)}", "Normal indoors. Outside, a pocket nearer the sky may help.")
+            GpsTrouble.NONE -> Unit
+        }
+        when (live.storage) {
+            Storage.FULL -> Notice("Phone is full", "The recording is only in memory now. Free up some space and it saves itself.")
+            Storage.LOW -> Notice("Phone is nearly full", "Free up some space so the recording can go on.")
+            Storage.OK -> Unit
+        }
+        if (live.motionLostMs > 0) Notice(
+            "No turns since ${SessionStore.clock(live.motionLostMs)}",
+            "The phone sends no motion readings. Runs are still recorded. If this stays, restarting the phone may help.",
+        )
+        live.ask?.let { a ->
+            Notice("Still skiing?", if (a.why == dev.skitracker.core.ForgotStop.Why.DRIVING) "It looks like you're driving." else "Nothing has moved since ${SessionStore.clock(a.sinceMs)}.") {
+                Button(onClick = { TrackingService.stop(ctx, a.sinceMs) }) { Text("End day at ${SessionStore.clock(a.sinceMs)}") }
+                TextButton(onClick = { TrackingService.keepGoing(ctx) }) { Text("Keep going") }
+            }
+        }
+        val gpsText = if (live.gps == GpsTrouble.LOCATION_OFF) "no GPS" else if (live.gpsFixes == 0) "Waiting for GPS…" else "GPS ±${live.lastAccuracyM.toInt()} m"
         Text(
             listOfNotNull(
                 gpsText,
@@ -320,13 +393,33 @@ private fun LiveHeader(units: Units, onStop: () -> Unit) {
     }
 }
 
+/** Something about the recording that needs the user. */
+@Composable
+private fun Notice(title: String, text: String, buttons: (@Composable () -> Unit)? = null) {
+    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Palette.warnPanel)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+            Text(text, fontSize = 14.sp)
+            if (buttons != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { buttons() }
+        }
+    }
+}
+
 // ---- days --------------------------------------------------------------------------------
 
 @Composable
 private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
     val ctx = LocalContext.current
-    val sessions by produceState<List<Pair<String, SessionSummary>>?>(null, version) {
-        value = withContext(Dispatchers.IO) { SessionStore.list(ctx).map { it to SessionStore.load(ctx, it) } }
+    // Newest first, each shown as soon as it's there.
+    val sessions by produceState<List<DayRecord>?>(null, version) {
+        withContext(Dispatchers.IO) {
+            val old = value.orEmpty().associateBy { it.id }
+            val ids = SessionStore.list(ctx)
+            if (ids.isEmpty()) { value = emptyList(); return@withContext }
+            val out = ArrayList<DayRecord>()
+            for (id in ids) { ensureActive(); out += SessionStore.record(ctx, id); if (old.isEmpty()) value = out.toList() }
+            value = out
+        }
     }
     Text("Days", fontSize = 24.sp, fontWeight = FontWeight.Bold)
     Spacer(Modifier.height(10.dp))
@@ -338,16 +431,17 @@ private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
             DemoCard()
         }
         else -> LazyColumn(verticalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(bottom = 24.dp)) {
-            items(list, key = { it.first }) { (id, s) -> DayCard(s, units, SessionStore.isDemo(ctx, id)) { onOpen(id) } }
+            items(list, key = { it.id }) { d -> DayCard(d, units, SessionStore.isDemo(ctx, d.id)) { onOpen(d.id) } }
         }
     }
 }
 
 @Composable
-private fun DayCard(s: SessionSummary, units: Units, demo: Boolean = false, onClick: () -> Unit) {
+private fun DayCard(d: DayRecord, units: Units, demo: Boolean = false, onClick: () -> Unit) {
+    val s = d.summary
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text(SessionStore.title(s.startMs) + if (demo) " · demo" else "", color = Palette.muted, fontSize = 13.sp)
+            Text(SessionStore.title(s.startMs, d.zone) + if (demo) " · demo" else "", color = Palette.muted, fontSize = 13.sp)
             Row(verticalAlignment = Alignment.Bottom) {
                 Text(units.alt(s.totalVerticalM), fontSize = 26.sp, fontWeight = FontWeight.Bold)
                 Text("  vertical", color = Palette.muted, fontSize = 13.sp, modifier = Modifier.padding(bottom = 4.dp))
@@ -367,6 +461,7 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
     val ctx = LocalContext.current
     val setup = rememberSetupStatus()
     var raw by remember { mutableStateOf(Settings.rawLog(ctx)) }
+    val live by TrackingState.state.collectAsStateWithLifecycle()
     var tiles by remember { mutableStateOf(Settings.mapTiles(ctx)) }
     var slope by remember { mutableStateOf(Settings.slopeShading(ctx)) }
     var saver by remember { mutableStateOf(Settings.batterySaver(ctx)) }
@@ -394,10 +489,14 @@ private fun SettingsTab(units: Units, onUnits: (Units) -> Unit, onDataChanged: (
                             if (RawCopy.supported) " A second copy goes to Download/Frostbyte as you ski. It stays if you delete the day or the app." else "",
                         color = Palette.muted, fontSize = 12.sp,
                     )
+                    // While recording the switch works from that moment on.
+                    if (live.recording && live.rawLogging) Text("Logging now", color = Palette.good, fontSize = 12.sp)
+                    else if (live.recording && raw) Text("Not logging: the phone is nearly full", color = Palette.warn, fontSize = 12.sp)
                 }
-                Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it) })
+                Switch(checked = raw, onCheckedChange = { raw = it; Settings.setRawLog(ctx, it); if (live.recording) TrackingService.syncRaw(ctx) })
             }
         }
+        RawStoreCard()
         Card(Modifier.fillMaxWidth()) {
             Row(Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

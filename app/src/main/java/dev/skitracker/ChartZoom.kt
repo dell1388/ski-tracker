@@ -46,9 +46,6 @@ import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.Span
 import dev.skitracker.core.TrackPoint
 import dev.skitracker.core.ZoomWindow
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import kotlin.math.abs
 
 /** The zoom of a screen's graphs. Graphs with the same axis share one, so they always line up. */
@@ -194,11 +191,10 @@ internal fun DayLine(
     }
 }
 
-private val clockS = SimpleDateFormat("h:mm:ss a", Locale.getDefault())
-
 /** Clock times at the ends of what's on screen, with seconds when that's under ten minutes. */
 @Composable
 internal fun DayAxis(v: DayView, zoom: ChartZoom) {
-    fun f(t: Double) = if (v.to - v.from < 600_000) clockS.format(Date(t.toLong())) else SessionStore.clock(t.toLong())
+    val zone = LocalDayZone.current
+    fun f(t: Double) = if (v.to - v.from < 600_000) SessionStore.clockS(t.toLong(), zone) else SessionStore.clock(t.toLong(), zone)
     ZoomAxis(zoom, f(v.from), f(v.to))
 }

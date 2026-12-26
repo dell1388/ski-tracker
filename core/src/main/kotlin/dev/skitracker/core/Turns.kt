@@ -98,9 +98,11 @@ object TurnDetector {
         val out = ArrayList<Turn>()
         var a = 0
         while (a < motion.size) {
+            // A slice without a turning rate is a hole, not the start of a stretch: what follows it still counts.
+            if (motion[a].yawDps.isNaN()) { a++; continue }
             var b = a
-            while (b + 1 < motion.size && motion[b + 1].tMs - motion[b].tMs <= cfg.gapMs && !motion[b + 1].yawDps.isNaN()) b++
-            if (b - a >= 4 && !motion[a].yawDps.isNaN()) out += stretch(motion.subList(a, b + 1), cfg)
+            while (b + 1 < motion.size && motion[b + 1].tMs - motion[b].tMs in 1..cfg.gapMs && !motion[b + 1].yawDps.isNaN()) b++
+            if (b - a >= 4) out += stretch(motion.subList(a, b + 1), cfg)
             a = b + 1
         }
         return out.mapNotNull { t ->

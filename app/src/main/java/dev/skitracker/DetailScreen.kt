@@ -17,11 +17,14 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +40,7 @@ import dev.skitracker.core.RunQuery
 import dev.skitracker.core.SessionSummary
 import dev.skitracker.core.TrailMatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
@@ -52,6 +56,17 @@ internal fun DetailScreen(
     /** Today's stats so far, for the recording page; [liveHeader] then takes the place of the title. */
     live: SessionSummary? = null, liveHeader: (@Composable () -> Unit)? = null,
 ) {
+    val ctx = LocalContext.current
+    CompositionLocalProvider(LocalDayZone provides SessionStore.zone(ctx, id)) { Detail(id, units, onBack, onDeleted, initialRun, onEdit, live, liveHeader) }
+}
+
+@Composable
+private fun Detail(
+    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int?, onEdit: () -> Unit,
+    live: SessionSummary?, liveHeader: (@Composable () -> Unit)?,
+) {
+    val zone = LocalDayZone.current
+    val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
     var day by remember(id) { mutableStateOf(live?.let { DayRecord(id, it) }) }
     var mapTriedMs by remember(id) { mutableStateOf(0L) }
@@ -97,8 +112,8 @@ internal fun DetailScreen(
     val s = rec.summary
     val growing = live != null || SessionStore.isRecording(id)
     val runs = remember(s) { Insights.runs(s) }
-    val highlights = remember(s) { Insights.highlights(s, runs) }
-    var openRun by remember(id) { mutableStateOf(initialRun) }
+    val highlights = remember(s) { Insights.highlights(s, runs, zone ?: java.time.ZoneId.systemDefault()) }
+    var openRun by rememberSaveable(id) { mutableStateOf(initialRun) }
     val items = remember(rec) { RunQuery.fromDay(rec, rec.area) }
     val bests = remember(items) { RunQuery.trailBests(items) }
     val st = remember(id) { RunListState() }
@@ -121,7 +136,7 @@ internal fun DetailScreen(
         if (liveHeader != null) item { liveHeader() } else item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onClick = onBack) { Text("← Back") }
-                Text(SessionStore.title(s.startMs) + if (SessionStore.isDemo(ctx, id)) " · demo" else "", fontWeight = FontWeight.SemiBold)
+                Text(SessionStore.title(s.startMs, zone) + if (SessionStore.isDemo(ctx, id)) " · demo" else "", fontWeight = FontWeight.SemiBold)
             }
         }
         item {
@@ -131,12 +146,14 @@ internal fun DetailScreen(
                     "Vertical" to units.alt(s.totalVerticalM),
                     "Top speed" to units.speed(s.topSpeedMps),
                     "Avg speed" to units.speed(s.avgRunSpeedMps),
-                    "Distance" to units.dist(s.runDistanceM),
                     "Lifts" to "${s.liftCount}",
+                    "First lift" to (s.firstLiftMs?.let { dayClock(it) } ?: "–"),
                     "Peak" to units.alt(s.maxAltM),
                     "Base" to units.alt(s.minAltM),
                     "Jumps" to "${s.jumpCount}",
                     "Best air" to if (s.jumpCount > 0) String.format("%.2f s", s.longestAirS) else "–",
+                    "Distance" to units.dist(s.runDistanceM),
+                    "Wipeouts" to wipeoutCount(s),
                 ),
             )
         }
@@ -151,11 +168,13 @@ internal fun DetailScreen(
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
+        if (s.wipeouts.isNotEmpty()) item { WipeoutsCard(s, rec.trails, units) { openRun = it } }
         item { DayReplay(id, s, rec.trails, units) }
         item { SpeedOverDay(s, units, graphs) }
         item { RunComparison(s, runs, units) }
         item { SpeedSpread(s, units) }
         item { VerticalByHour(s, units) }
+        item { DayAverages(rec, units) }
         if (s.hasMotion) {
             item { TurnsCard(s, units) }
             item { FatigueCard(s) }
@@ -211,12 +230,15 @@ internal fun DetailScreen(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedButton(onClick = {
-                    val uri = SessionStore.exportGpx(ctx, s)
-                    val send = Intent(Intent.ACTION_SEND)
-                        .setType("application/gpx+xml")
-                        .putExtra(Intent.EXTRA_STREAM, uri)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    ctx.startActivity(Intent.createChooser(send, "Export GPX"))
+                    scope.launch {
+                        val uri = withContext(Dispatchers.IO) { runCatching { SessionStore.exportGpx(ctx, id, s) }.getOrNull() }
+                        if (uri == null) { sayFailed(ctx, "Couldn't make the GPX file"); return@launch }
+                        val send = Intent(Intent.ACTION_SEND)
+                            .setType("application/gpx+xml")
+                            .putExtra(Intent.EXTRA_STREAM, uri)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        ctx.startActivity(Intent.createChooser(send, "Export GPX"))
+                    }
                 }) { Text("Export GPX") }
                 OutlinedButton(onClick = { sharing = true }) { Text("Share") }
                 if (!growing) OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
@@ -224,13 +246,37 @@ internal fun DetailScreen(
         }
         val raw = if (growing) emptyList() else SessionStore.rawFiles(ctx, id)
         if (raw.isNotEmpty()) item {
-            OutlinedButton(onClick = {
-                val uris = ArrayList(SessionStore.exportRaw(ctx, id))
-                val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
-                else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
-                send.setType("application/gzip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                ctx.startActivity(Intent.createChooser(send, "Export raw log"))
+            var copying by remember(id) { mutableStateOf(false) }
+            OutlinedButton(enabled = !copying, onClick = {
+                copying = true
+                scope.launch {
+                    val uris = withContext(Dispatchers.IO) { runCatching { ArrayList(SessionStore.exportRaw(ctx, id)) }.getOrNull() }
+                    copying = false
+                    if (uris.isNullOrEmpty()) { sayFailed(ctx, "Couldn't copy the raw log"); return@launch }
+                    val send = if (uris.size == 1) Intent(Intent.ACTION_SEND).putExtra(Intent.EXTRA_STREAM, uris[0])
+                    else Intent(Intent.ACTION_SEND_MULTIPLE).putParcelableArrayListExtra(Intent.EXTRA_STREAM, uris)
+                    send.setType("application/gzip").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    ctx.startActivity(Intent.createChooser(send, "Export raw log"))
+                }
             }) { Text(String.format("Export raw log (%s%.1f MB)", if (raw.size > 1) "${raw.size} files, " else "", raw.sumOf { it.length() } / 1e6)) }
+        }
+        // Undoing it needs no raw log: those may have been cleared since.
+        if (!growing && (raw.isNotEmpty() || SessionStore.motionRebuilt(ctx, id))) item {
+            var busy by remember(id) { mutableStateOf(false) }
+            val rebuilt = remember(id, attempt, busy) { SessionStore.motionRebuilt(ctx, id) }
+            OutlinedButton(enabled = !busy, onClick = {
+                busy = true
+                scope.launch {
+                    val ok = withContext(Dispatchers.IO) {
+                        try {
+                            if (rebuilt) SessionStore.dropRebuilt(ctx, id) else SessionStore.rebuildMotion(ctx, id)
+                            true
+                        } catch (e: Exception) { android.util.Log.w("Frostbyte", "Rebuild failed", e); false } catch (e: OutOfMemoryError) { false }
+                    }
+                    busy = false
+                    if (ok) { attempt++; DataEvents.changed() } else sayFailed(ctx, "Couldn't rebuild the turns")
+                }
+            }) { Text(if (busy) "Working…" else if (rebuilt) "Use the turns as recorded" else "Rebuild turns from the raw log") }
         }
     }
 

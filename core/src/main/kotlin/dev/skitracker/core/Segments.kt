@@ -6,7 +6,7 @@ data class Segment(val id: String, val name: String, val startLat: Double, val s
 }
 
 /** One time down a segment. */
-data class Effort(val segment: Segment, val dayId: String, val dayStartMs: Long, val startMs: Long, val endMs: Long, val topSpeedMps: Double, val dropM: Double) {
+data class Effort(val segment: Segment, val dayId: String, val dayStartMs: Long, val startMs: Long, val endMs: Long, val topSpeedMps: Double, val dropM: Double, val zone: java.time.ZoneId? = null) {
     val durationS: Double get() = (endMs - startMs) / 1000.0
 }
 
@@ -38,7 +38,7 @@ object Segments {
     fun efforts(seg: Segment, dayId: String, s: SessionSummary): List<Effort> {
         val out = ArrayList<Effort>()
         for (leg in s.runs) {
-            val pts = s.track.filter { it.tMs in leg.startMs..leg.endMs }
+            val pts = Insights.legPoints(s, leg)
             var i = 0
             while (i < pts.size) {
                 val ds = Geo.distanceM(pts[i].lat, pts[i].lon, seg.startLat, seg.startLon)
@@ -68,6 +68,25 @@ object Segments {
     }
 
     /** All efforts on [seg] across [days], quickest first. */
-    fun leaderboard(seg: Segment, days: List<DayRecord>): List<Effort> =
-        days.flatMap { efforts(seg, it.id, it.summary) }.sortedBy { it.durationS }
+    fun leaderboard(seg: Segment, days: List<DayRecord>): List<Effort> = leaderboards(listOf(seg), days).getValue(seg.id)
+
+    /** [leaderboard] for several segments, reading each day's track only once. By segment id. */
+    fun leaderboards(segs: List<Segment>, days: List<DayRecord>): Map<String, List<Effort>> {
+        val out = segs.associate { it.id to ArrayList<Effort>() }
+        for (d in days) {
+            // Days that never came near need no reading.
+            val here = if (d.digest == null) segs else segs.filter { near(d.digest.box, it) }
+            if (here.isEmpty()) continue
+            val s = d.withTrack()
+            for (g in here) efforts(g, d.id, s).mapTo(out.getValue(g.id)) { it.copy(zone = d.zone) }
+        }
+        return out.mapValues { (_, e) -> e.sortedBy { it.durationS } }
+    }
+
+    private fun near(b: Overpass.BBox?, g: Segment): Boolean {
+        if (b == null) return false
+        val lat = REACH_M * 1.5 / 111_320.0
+        val lon = lat / kotlin.math.cos(Math.toRadians(g.startLat)).coerceAtLeast(0.05)
+        return g.startLat in b.south - lat..b.north + lat && g.startLon in b.west - lon..b.east + lon
+    }
 }

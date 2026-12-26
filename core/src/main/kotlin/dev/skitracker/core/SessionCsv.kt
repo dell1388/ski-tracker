@@ -1,5 +1,7 @@
 package dev.skitracker.core
 
+import java.io.File
+import java.io.RandomAccessFile
 import java.util.Locale
 
 /**
@@ -41,8 +43,29 @@ object SessionCsv {
 
     fun parseBaro(lines: Sequence<String>): List<PressureSample> = rows(lines).mapNotNull { c ->
         if (c.size < 2) return@mapNotNull null
-        PressureSample(c[0].toLongOrNull() ?: return@mapNotNull null, c[1].toDoubleOrNull() ?: return@mapNotNull null)
+        val p = c[1].toDoubleOrNull() ?: return@mapNotNull null
+        // Outside what air anywhere on land can be: a number cut short ("71" of "717.21"), not a mountain.
+        if (p !in MIN_HPA..MAX_HPA) return@mapNotNull null
+        PressureSample(c[0].toLongOrNull() ?: return@mapNotNull null, p)
     }.toList()
+
+    private const val MIN_HPA = 300.0
+    private const val MAX_HPA = 1100.0
+
+    /**
+     * Reads one recording file with [parse]; empty if there is none. A last line without its line end
+     * was cut off mid-write, so its last number can't be trusted and it's left out.
+     */
+    fun <T> read(f: File, parse: (Sequence<String>) -> List<T>): List<T> {
+        if (!f.exists() || f.length() == 0L) return emptyList()
+        val whole = RandomAccessFile(f, "r").use { it.seek(it.length() - 1); it.read() == '\n'.code }
+        return f.useLines { parse(if (whole) it else it.withoutLast()) }
+    }
+
+    private fun Sequence<String>.withoutLast(): Sequence<String> = sequence {
+        var held: String? = null
+        for (l in this@withoutLast) { held?.let { yield(it) }; held = l }
+    }
 
     fun parseJumps(lines: Sequence<String>): List<Jump> = rows(lines).mapNotNull { c ->
         if (c.size < 3) return@mapNotNull null
@@ -64,8 +87,9 @@ object SessionCsv {
         MotionSample(
             c[0].toLongOrNull() ?: return@mapNotNull null,
             c[1].toDoubleOrNull() ?: Double.NaN,
-            c[2].toDoubleOrNull() ?: return@mapNotNull null,
-            c[3].toDoubleOrNull() ?: return@mapNotNull null,
+            // Before 0.22 a broken sensor reading could leave "NaN" here for the rest of the day.
+            c[2].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null,
+            c[3].toDoubleOrNull()?.takeIf { it.isFinite() } ?: return@mapNotNull null,
         )
     }.toList()
 
