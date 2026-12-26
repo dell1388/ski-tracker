@@ -24,11 +24,9 @@ parts() { sh_ "ls -d $S/*/part-* 2>/dev/null | wc -l"; }
 seed() { # seed <hz> <how many> [offset days]
   M=$(( ($(sh_ date -u +%s) / 86400 - 1 - ${3:-0}) * 86400 * 1000 + 15*3600000 )); FIRST=$(sed -n 2p kit/day$1/gps.csv | cut -d, -f1)
   adb shell "rm -rf /data/local/tmp/d; mkdir -p $S /data/local/tmp/d"; adb push kit/day$1/. /data/local/tmp/d/ >/dev/null
-  cat > seed.sh <<X
-i=0; while [ \$i -lt $2 ]; do ID=\$(( $M - i*86400000 )); O=\$(( ID - $FIRST )); D=$S/\$ID; mkdir -p \$D
-for f in gps baro motion; do awk -F, -v o=\$O 'BEGIN{OFS=","} NR==1{print;next}{\$1=sprintf("%.0f",\$1+o);print}' /data/local/tmp/d/\$f.csv > \$D/\$f.csv; done
-cp /data/local/tmp/d/pistes.json \$D/; echo t_ms > \$D/jumps.csv; i=\$((i+1)); done
-X
+  : > seed.sh; for i in $(seq 0 $(($2-1))); do ID=$(( M - i*86400000 )); O=$(( ID - FIRST )); echo "D=$S/$ID; mkdir -p \$D
+for f in gps baro motion; do awk -F, -v o=$O 'BEGIN{OFS=\",\"} NR==1{print;next}{\$1=sprintf(\"%.0f\",\$1+o);print}' /data/local/tmp/d/\$f.csv > \$D/\$f.csv; done
+cp /data/local/tmp/d/pistes.json \$D/; echo t_ms > \$D/jumps.csv" >> seed.sh; done
   adb push seed.sh /data/local/tmp/ >/dev/null; adb shell sh /data/local/tmp/seed.sh; own_; }
 season_wait() { local t0=$(date +%s); while [ $(( $(date +%s) - t0 )) -lt ${1:-200} ] && [ -n "$(pid)" ]; do look; echo "$T" | grep -q 'Loading' || break; sleep 2; done; echo "season opened after $(( $(date +%s) - t0 )) s"; }
 boot_() { timeout 300 adb wait-for-device; timeout 300 adb shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; adb root >/dev/null; sleep 3; adb wait-for-device; }
@@ -94,6 +92,7 @@ sw; sleep 5; Z2=$(sh_ "stat -c %s $F1"); sleep 12; ok "$(sh_ "stat -c %s $F1")" 
 sh_ "ls -l $D"; for f in $(sh_ "ls $S/*/*.gz"); do adb pull $f r.gz >/dev/null; python3 -I tools/raw_to_csv.py r.gz out >/dev/null; wc -l out/accel.csv; H=$(sh_ sha256sum $f | cut -d' ' -f1); yes_ "sh_ sha256sum $D/* | grep -q $H" "same file in Download"; done; crash ;;
 full)
 feed; prefs "$RAWON"
+say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-105*1024)*1024 )) /data/local/tmp/fill; sleep 15; sh_ df -k /data | tail -1; sh_ mount | grep ' /data ' | cut -c1-60; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; adb shell rm -f /data/local/tmp/fill; sleep 13; yes_ "! notes | grep -q 'nearly full'" "goes away"; stop; gone
 say "4. phone completely full while recording"
 start; sleep 25; X=$(pid); M0=$(lines motion.csv)
 fill() { F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-20*1024)*1024 )) /data/local/tmp/fill; adb shell "dd if=/dev/zero of=/data/local/tmp/fill2 bs=65536 2>/dev/null"; adb shell "dd if=/dev/zero of=/data/local/tmp/fill3 bs=4096 2>/dev/null"; sh_ df -k /data | tail -1; }
@@ -107,15 +106,15 @@ say "4b. Stop while full"
 fill; sleep 25; M1=$(lines motion.csv); stop; echo "notes: $(notes)"; yes_ "notes | grep -q \"isn't saved yet\"" "says it isn't saved"; ok "$(pid)" "$X" "stays up to save it"
 open_; look record 300; tap START; sleep 1; yes_ "has 'The phone is full'" "won't start a recording it can't keep"; tap OK
 room; sleep 25; echo "motion lines $M1 -> $(lines motion.csv)"; yes_ "[ $(lines motion.csv) -gt $M1 ]" "the rest is saved once there's room"; ok "$(sh_ "tail -c1 $S/*/baro.csv | xxd -p")" 0a "ends on a whole line"; echo "notes: $(notes)"; yes_ "! notes | grep -q saved" "and the warning goes"
-say "low space warning"; start; sleep 5; F=$(sh_ df -k /data | tail -1 | awk '{print $4}'); adb shell fallocate -l $(( (F-100*1024)*1024 )) /data/local/tmp/fill; sleep 15; echo "notes: $(notes)"; yes_ "notes | grep -q 'nearly full'" "warns before it's full"; room; stop; crash ;;
+crash ;;
 season*)
 HZ=${SC#season}
 if [ $HZ = 1 ]; then NS="70 150"; else NS="25 60"; fi
 echo "heap limit: $(sh_ getprop dalvik.vm.heapgrowthlimit)"; adb shell setprop dalvik.vm.heapgrowthlimit 192m; sleep 20; adb shell stop; adb shell start; boot_; sleep 25; grant; adb shell input keyevent 82; adb shell wm dismiss-keyguard; adb shell input keyevent 3; echo "heap limit now: $(sh_ getprop dalvik.vm.heapgrowthlimit)"
 for n in $NS; do
 say "2. $n days at $HZ GPS points a second"; gone; seed $HZ $n; echo "on the phone: $(sh_ du -sh $S | cut -f1)"
-feed; start; sleep 5; X=$(pid); [ -n "$X" ] || echo "FAIL not recording"; tap Season; season_wait 280; look season 300; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap|TOTAL PSS|TOTAL ' | head -3
-for k in 1 2 3 4 5 6 7 8; do adb shell input swipe 500 1700 500 500 200; sleep 1; done; sleep 20; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1
+feed; start; sleep 5; X=$(pid); [ -n "$X" ] || echo "FAIL not recording"; tap Season; season_wait 280; look season 300; for k in 1 2 3 4 5 6 7; do adb shell input swipe 500 1700 500 700 250; sleep 2; look; echo "$T" | grep -o 'Heat map[^|]*|[^|]*'; done; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap|TOTAL PSS|TOTAL ' | head -3
+for k in 1 2 3 4 5 6 7 8; do adb shell input swipe 500 1700 500 500 200; sleep 1; done; sleep 10; look bottom 600; sh_ dumpsys meminfo $P | grep -E 'Dalvik Heap' | head -1
 ok "$(pid)" "$X" "season open with $n days while recording"
 tap Days; sleep 5; look days 200; tap Season; season_wait 60; adb shell am force-stop $P; open_; tap Season; season_wait 120; echo "digests: $(sh_ du -sh $NB/digests | cut -f1)"; kill $FEED; crash; done ;;
 other)
@@ -152,7 +151,7 @@ say "10. two recordings in the same minute"
 sh_ "ls $S/* $D"; open_; tap Days; adb shell input tap 500 450; sleep 5; down_to 'Export raw log' 20; look bottom 100000 | grep -o 'Export raw log[^|]*'; adb shell uiautomator dump /sdcard/ui.xml >/dev/null; LB=$(sh_ cat /sdcard/ui.xml | grep -oE 'Export raw log[^"]*' | head -1 | sed 's/[()]/\\&/g'); tap "$LB"; sleep 3; sh_ "ls -l /data/data/$P/cache/exports"; ok "$(sh_ "ls /data/data/$P/cache/exports | wc -l")" 2 "both files are exported"; ok "$(sh_ "sha256sum /data/data/$P/cache/exports/* | cut -d' ' -f1 | sort -u | wc -l")" 2 "and they differ"
 adb shell input keyevent 4; sleep 1; adb shell input keyevent 4; sleep 2; open_
 seed 1 1 3; RD=$(sh_ "ls $S | sort | head -1"); adb shell "dd if=/dev/urandom of=$S/$RD/raw.bin.gz bs=100000 count=7 2>/dev/null"; own_
-R0=$(sh_ "find $S -name '*.gz' | wc -l"); tap Settings; down_to 'Raw logs in the app' 6; adb shell input swipe 500 1500 500 1000 300; look storage 700 | grep -o 'Raw logs in the app|[^|]*'; tap 'Free up space'; sleep 6; look dialog 600; yes_ "has 'Delete 2 raw logs'" "offers only those with a copy"; ok "$(sh_ "find $S -name '*.gz' | wc -l")" $R0 "nothing deleted before the tap"; tap Cancel; ok "$(sh_ "find $S -name '*.gz' | wc -l")" $R0 "nor after Cancel"
+R0=$(sh_ "find $S -name '*.gz' | wc -l"); tap Settings; down_to 'Raw logs in the app' 6; adb shell input swipe 500 1500 500 1000 300; U=$(sh_ stat -c %u /data/data/$P); sh_ "ls -lnZ $S/*/*.gz $S/*/part-*/*.gz; ls -ldnZ $S/* $S/*/part-*"; adb logcat -d | grep -i 'avc.*skitracker\|avc.*raw.bin' | tail -5; look storage 900; echo "$T" | grep -o 'Raw logs in the app|[^|]*'; tap 'Free up space'; sleep 6; look dialog 600; yes_ "has 'Delete 2 raw logs'" "offers only those with a copy"; ok "$(sh_ "find $S -name '*.gz' | wc -l")" $R0 "nothing deleted before the tap"; tap Cancel; ok "$(sh_ "find $S -name '*.gz' | wc -l")" $R0 "nor after Cancel"
 C0=$(sh_ "ls $D | wc -l"); tap 'Free up space'; sleep 6; tap Delete; sleep 4; sh_ "find $S -name '*.gz'"; ok "$(sh_ "find $S -name '*.gz'")" "$S/$RD/raw.bin.gz" "the one without a copy stays"; ok "$(sh_ "ls $D | wc -l")" $C0 "copies in Download stay"; yes_ "[ $(lines gps.csv) -gt 100 ]" "the days stay"
 look after 700 | grep -o 'Raw logs in the app|[^|]*|[^|]*'; tap 'Free up space'; sleep 4; yes_ "has 'No copies found'" "nothing more to delete"; tap 'Copy to Downloads'; sleep 5; sh_ "ls -l $D"; tap 'Free up space'; sleep 5; yes_ "has 'Delete 1 raw log '" "after copying it can go"; crash ;;
 forgot)
@@ -163,7 +162,7 @@ yes_ "[ -n \"\$N\" ]" "asks on the drive home"; open_; look page 700; yes_ "has 
 yes_ "alive" "still recording meanwhile"; TE=$(echo "$T" | grep -oE 'End day at [0-9:]+ [AP]M' | head -1); echo "$TE; into the car at $(cat car.txt 2>/dev/null)"
 L=$(lines gps.csv); tap "$TE"; sleep 5; kill $DRV; sh_ "cat $S/*/edits.txt"; echo; yes_ "sh_ cat $S/*/edits.txt | grep -q '^trim'" "ended there by a trim"; yes_ "! sh_ dumpsys activity services $P | grep -q isForeground=true" "and stopped"; yes_ "[ $(lines gps.csv) -ge $L ]" "the recording itself is whole"; look after 400; crash ;;
 pics)
-shot() { adb exec-out screencap -p > s.png; convert s.png -resize 38% -quality 55 s.jpg; echo "PIC $1 $(base64 -w0 s.jpg)"; }
+which convert >/dev/null || sudo apt-get install -y imagemagick >/dev/null 2>&1; shot() { adb exec-out screencap -p > s.png; convert s.png -resize 38% -quality 55 s.jpg; echo "PIC $1 $(base64 -w0 s.jpg)"; }
 seed 1 6 2; prefs "$RAWON"; start; sleep 14; adb shell am force-stop $P; sleep 2; open_; sleep 4; shot cut
 tap 'Go on recording'; sleep 3; adb shell cmd location set-location-enabled false; sleep 14; shot locationoff; adb shell cmd statusbar expand-notifications; sleep 2; shot notifications; adb shell cmd statusbar collapse; sleep 1; adb shell cmd location set-location-enabled true; stop; open_
 tap Settings; sleep 2; shot settings; down_to 'Raw logs in the app' 4; adb shell input swipe 500 1300 500 900 300; tap 'Free up space'; sleep 5; shot freeup; tap Cancel
