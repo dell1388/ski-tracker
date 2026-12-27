@@ -67,7 +67,12 @@ class SyntheticDay(
         val t = t0 + sec * 1000L
         var speed: Double
         when (p) {
-            is Phase.Queue, is Phase.Stand -> speed = 0.0
+            is Phase.Queue -> speed = 0.0
+            // Glide off the chair, then stand.
+            is Phase.Stand -> {
+                speed = if (k < 8) 2.5 else 0.0
+                move(speed)
+            }
             is Phase.Lift -> {
                 speed = 2.5
                 alt += 1.2

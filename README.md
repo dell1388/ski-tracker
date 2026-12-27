@@ -5,7 +5,7 @@ Ski tracking app for Android (formerly Ski Tracker).
 Android app that logs ski days from the phone's own sensors. No account, no cloud, no Play Services.
 
 ## What it tracks
-- **Runs** and **lifts**, split automatically by altitude (a turn needs a 25 m / 82 ft reversal); climbs that never reach lift speed (about 1 ft/s of height) are tagged "Hiking up". A lift line or a stopped lift doesn't count against that.
+- **Runs** and **lifts**, split automatically by altitude (a turn needs a 25 m / 82 ft reversal); climbs that never reach lift speed (about 1 ft/s of height) are tagged "Hiking up". A lift line or a stopped lift doesn't count against that, and a short climb as slow as walking but without footsteps is a magic carpet, so a lift. Lifts go straight and take at least 45 s: a drive isn't one. A walk to or from the car is neither lift nor run. A run goes from the last stop before heading down to the first stop at the bottom; a ride includes the level stretch at both ends. Tuned with the raw log of a full ski day.
 - **Vertical** (per run and total), **distance**, **top speed**, **average speed** (moving time only).
 - **Time on runs vs lifts**, peak and base altitude.
 - **Jumps**: airtime from the accelerometer (freefall ≥ 0.2 s followed by a landing impact ≥ 1.6 g), landing g.
@@ -29,7 +29,7 @@ Android app that logs ski days from the phone's own sensors. No account, no clou
   | Walking | fast ba-ba-ba-bump, 700 Hz |
   | Lift line (stopped > 30 s) | two low, quiet 262 Hz beeps |
   | Break (walk → long stop → walk) | quiet low slide down |
-  Driven by a separate fast live detector (`LiveClassifier`: climb rate, speed, boot-stride impacts); a few seconds of lag. "Lift line" needs a stop of 30 s within 100 m of where a lift is boarded: lifts come from OpenStreetMap (`LiftArea`, about 30 km around, asked for by a position rounded to 10 km, saved for offline use) and from lifts ridden since recording started. Final stats still come from the after-the-fact analysis. Thresholds are first guesses, to be tuned with raw logs.
+  Driven by a separate fast live detector (`LiveClassifier`: climb rate, speed, boot-stride impacts); a few seconds of lag. "Lift line" needs a stop of 30 s within 100 m of where a lift is boarded: lifts come from OpenStreetMap (`LiftArea`, about 30 km around, asked for by a position rounded to 10 km, saved for offline use) and from lifts ridden since recording started. A lift that stops on the way is still the same ride: "lift off" waits for gliding off, the ramp down or steps (or 3 minutes of nothing). Final stats still come from the after-the-fact analysis. Tuned with the raw log of one full ski day.
 - **Online backup** (Settings): sign in with a rhysfuller.com account; each day uploads to benpewitt.com when recording ends, and Sync restores days after a reinstall or on a new phone. Server side: `accounts/` in the website repo.
 - **Charts and analysis** per day: highlights, track map (runs numbered), speed over the day, runs compared (vertical / top / avg speed / steepest pitch / time), time at speed, vertical by hour. Tap a run for its profile, speed down the run, average and steepest pitch, vertical per minute. Season: vertical and top speed by day, and time down each run on the same trail.
 - **Time at speed** (`Insights.speedSpread`): a smooth curve in quarter-mph steps, minutes at each mph (or km/h). The time between two GPS points is shared over the speeds passed through, then smoothed by about 1 mph; the area stays the time skied, from 2 mph to your top speed.

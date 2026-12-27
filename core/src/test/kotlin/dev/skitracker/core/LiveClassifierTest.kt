@@ -152,6 +152,58 @@ class LiveClassifierTest {
         assertEquals((lap + lap).dropLast(1), cues)
     }
 
+    // ---- lifts that stop on the way ---------------------------------------------------------
+
+    @Test
+    fun aStoppedLiftIsStillTheSameRide() {
+        val s = Sim()
+        s.phase(60, 0.0)
+        s.phase(120, 2.5, climb = 1.2, north = 2.5)
+        s.phase(90, 0.0) // the lift stands still
+        assertEquals(LiveState.LIFT, s.lc.state)
+        s.phase(120, 2.5, climb = 1.2, north = 2.5)
+        s.phase(10, 2.5, north = 2.5) // off
+        s.phase(60, 0.0)
+        assertEquals(listOf(Cue.LIFT_ON, Cue.LIFT_OFF), s.cues)
+    }
+
+    @Test
+    fun aLiftStoppedForAgesGoesOnWithoutAnotherCue() {
+        val s = Sim()
+        s.phase(120, 2.5, climb = 1.2, north = 2.5)
+        s.phase(400, 0.0)
+        s.phase(120, 2.5, climb = 1.2, north = 2.5)
+        s.phase(10, 2.5, north = 2.5)
+        s.phase(60, 0.0)
+        assertEquals(1, s.cues.count { it == Cue.LIFT_ON })
+        assertTrue(Cue.LIFT_LINE !in s.cues, "a stop halfway up is no line: ${s.cues}")
+    }
+
+    @Test
+    fun theNextLiftUpIsAnotherRide() {
+        val s = Sim()
+        repeat(2) {
+            s.phase(180, 2.5, climb = 1.2, north = 2.5)
+            s.phase(10, 2.5, north = 2.5)
+            s.phase(30, 2.0, climb = -0.3, north = 3.0) // over to the next one
+            s.phase(60, 0.0)
+        }
+        assertEquals(2, s.cues.count { it == Cue.LIFT_ON })
+    }
+
+    @Test
+    fun gettingOffIsNoticedSoon() {
+        for (ramp in listOf(false, true)) {
+            val s = Sim()
+            s.phase(180, 2.5, climb = 1.2, north = 2.5)
+            val top = s.t
+            if (ramp) s.phase(4, 1.0, climb = -0.5, north = 1.0) else s.phase(8, 2.5, north = 2.5)
+            s.phase(60, 0.0)
+            val off = s.out.single { it.cue == Cue.LIFT_OFF }
+            assertTrue((off.tMs - top) / 1000 in 0..25, "off after ${(off.tMs - top) / 1000} s, ramp $ramp")
+        }
+    }
+
     // ---- lift line only near a lift --------------------------------------------------------
 
     @Test
@@ -190,6 +242,7 @@ class LiveClassifierTest {
         s.phase(120, 0.0)
         assertEquals(LiveState.STILL, s.lc.state) // unknown lift, no map
         s.phase(300, 2.5, climb = 1.2, north = 2.5) // ride 750 m
+        s.phase(10, 2.5, north = 2.5) // glide off
         s.phase(90, 0.0)
         assertEquals(LiveState.STILL, s.lc.state) // the top is not a line
         s.phase(75, 10.0, climb = -4.8, north = -10.0) // back down

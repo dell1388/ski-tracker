@@ -20,6 +20,9 @@ data class CueEvent(val tMs: Long, val cue: Cue, val state: LiveState)
  * WALKING (regular impacts, slow), STILL (slow, no impacts). Each must hold for a dwell time.
  *
  * Cues: start and end for SKIING and LIFT; start only for WALKING, LIFT_LINE and BREAK.
+ * A lift that stops on the way is still the same ride. What gives the top away is gliding off on the
+ * level, the ramp down, or steps; a stopped chair has none of them (tuned on a real day).
+ *
  * A short stop plays nothing. Standing still past [Config.lineS] within [Config.liftNearM] of where
  * a lift is boarded becomes LIFT_LINE; anywhere else it stays STILL. Lifts come from the map
  * ([lifts]) and from the ones ridden since recording started, so it works without a map after the
@@ -34,6 +37,17 @@ class LiveClassifier(private val cfg: Config = Config()) {
         val liftStayClimbMps: Double = 0.15,
         val liftStayWindowS: Double = 10.0,
         val liftMaxImpacts: Int = 3,
+        /** Gliding this far within [glideS] of the climb ending means you're off the lift. */
+        val glideM: Double = 14.0,
+        val glideS: Double = 10.0,
+        /** So does going down at this rate while hardly moving: the ramp at the top. */
+        val rampMps: Double = -0.1,
+        val rampMaxSpeedMps: Double = 1.5,
+        /** A lift standing still this long with nothing else to go by: give up on it. */
+        val stoppedLiftS: Double = 180.0,
+        /** Climbing on from within this distance of there, and no lower, is still the same ride. */
+        val sameRideM: Double = 60.0,
+        val sameRideDropM: Double = 5.0,
         val skiMinSpeedMps: Double = 3.0,
         val skiDescendMps: Double = -0.3,
         val skiFastSpeedMps: Double = 6.0,
@@ -47,6 +61,7 @@ class LiveClassifier(private val cfg: Config = Config()) {
         val dwellSkiS: Int = 3,
         val dwellWalkS: Int = 5,
         val dwellStillS: Int = 8,
+        val dwellOffS: Int = 3,
         val lineS: Double = 30.0,
         /** How far from the boarding point a queue can reach, with room for GPS error. */
         val liftNearM: Double = 100.0,
@@ -63,7 +78,7 @@ class LiveClassifier(private val cfg: Config = Config()) {
     @Volatile var lifts: List<LiftPoint>? = null
     private val ridden = ArrayList<LiftPoint>()
     private var boarding: LiftPoint? = null
-    /** The last half minute of positions: a lift is recognised some seconds after boarding. */
+    /** The last two minutes of positions: a lift is recognised some time after boarding. */
     private val recent = ArrayDeque<GpsFix>()
 
     private fun nearLift(): Boolean {
@@ -112,7 +127,7 @@ class LiveClassifier(private val cfg: Config = Config()) {
         if (t - lastEvalMs < 950) return emptyList()
         lastEvalMs = t
         recent.addLast(fix)
-        while (recent.first().tMs < t - 30_000) recent.removeFirst()
+        while (recent.first().tMs < t - RECENT_MS) recent.removeFirst()
         return evaluate(t)
     }
 
@@ -156,11 +171,47 @@ class LiveClassifier(private val cfg: Config = Config()) {
     private var stillAfterWalk = false
     private var lastWalkS = 0.0
 
+    /** Riding, but not climbing: since when, where that was, how far you got in the first moments, and the ramp. */
+    private var levelMs = Long.MIN_VALUE
+    private var levelAt: GpsFix? = null
+    private var glidedM = 0.0
+    private var ramp = false
+    private var climbing = 0
+
+    private fun gotOff() = ramp || glidedM >= cfg.glideM
+
+    /** Where a ride was given up on with no sign of getting off: the lift may go on yet. */
+    private class RideEnd(val at: GpsFix, val altM: Double, val boarding: LiftPoint?)
+    private var rideEnd: RideEnd? = null
+
+    private fun altNow(): Double = altV.lastOrNull() ?: gpsAltV.lastOrNull() ?: Double.NaN
+
+    private fun trackLevel(t: Long, climb: Double) {
+        if (state != LiveState.LIFT || climb.isNaN()) { levelMs = Long.MIN_VALUE; return }
+        if (climb >= cfg.liftStayClimbMps) {
+            // One bump isn't climbing on.
+            if (++climbing >= CLIMB_ON_S) levelMs = Long.MIN_VALUE
+            return
+        }
+        climbing = 0
+        val now = recent.last()
+        if (levelMs == Long.MIN_VALUE) {
+            levelMs = t
+            // The climb rate looks back over its window, so the level began about that long ago.
+            levelAt = recent.firstOrNull { it.tMs >= t - (cfg.liftStayWindowS * 1000).toLong() } ?: now
+            glidedM = 0.0
+            ramp = false
+        }
+        if (climb <= cfg.rampMps && speed() < cfg.rampMaxSpeedMps) ramp = true
+        if (t - levelMs <= cfg.glideS * 1000) levelAt?.let { glidedM = maxOf(glidedM, Geo.distanceM(it.lat, it.lon, now.lat, now.lon)) }
+    }
+
     private fun rawCandidate(t: Long): LiveState? {
         val v = speed()
         val climbIn = climb(t, cfg.liftEnterWindowS)
         val climbStay = climb(t, cfg.liftStayWindowS)
         val nImp = impacts.size
+        trackLevel(t, climbStay)
 
         if (state == LiveState.LIFT && !climbStay.isNaN() && climbStay >= cfg.liftStayClimbMps) return LiveState.LIFT
         if (!climbIn.isNaN() && climbIn >= cfg.liftEnterClimbMps && nImp <= cfg.liftMaxImpacts) return LiveState.LIFT
@@ -172,6 +223,11 @@ class LiveClassifier(private val cfg: Config = Config()) {
         if (state == LiveState.SKIING && v >= cfg.skiStopSpeedMps && notClimbing) return LiveState.SKIING
 
         if (nImp >= cfg.walkMinImpacts && v < cfg.walkMaxSpeedMps) return LiveState.WALKING
+        if (state == LiveState.LIFT && !climbStay.isNaN()) {
+            if (ramp && v < cfg.rampMaxSpeedMps) return LiveState.STILL
+            if (!gotOff() && t - levelMs < cfg.stoppedLiftS * 1000) return LiveState.LIFT
+            if (v < cfg.stillMaxSpeedMps) return LiveState.STILL
+        }
         if (v < cfg.stillMaxSpeedMps && nImp < 2) return LiveState.STILL
         return null // ambiguous: hold the current state
     }
@@ -179,7 +235,7 @@ class LiveClassifier(private val cfg: Config = Config()) {
     private fun dwell(s: LiveState): Int = when (s) {
         LiveState.SKIING -> cfg.dwellSkiS
         LiveState.WALKING -> cfg.dwellWalkS
-        LiveState.STILL -> cfg.dwellStillS
+        LiveState.STILL -> if (state == LiveState.LIFT) cfg.dwellOffS else cfg.dwellStillS
         else -> 1
     }
 
@@ -214,17 +270,20 @@ class LiveClassifier(private val cfg: Config = Config()) {
             LiveState.SKIING -> out += CueEvent(now, Cue.SKI_END, new)
             LiveState.LIFT -> {
                 out += CueEvent(now, Cue.LIFT_OFF, new)
-                if (oldDurS >= cfg.learnRideS) boarding?.let { ridden += it }
+                if (oldDurS >= cfg.learnRideS) boarding?.let { if (it !in ridden) ridden += it }
+                rideEnd = if (new != LiveState.STILL || gotOff()) null else recent.lastOrNull()?.let { RideEnd(it, altNow(), boarding) }
             }
             LiveState.WALKING -> lastWalkS = oldDurS
             else -> Unit
         }
         val wasStill = motion(old) == LiveState.STILL
         when (new) {
-            LiveState.SKIING -> out += CueEvent(now, Cue.SKI_START, new)
+            LiveState.SKIING -> { out += CueEvent(now, Cue.SKI_START, new); rideEnd = null }
             LiveState.LIFT -> {
-                out += CueEvent(now, Cue.LIFT_ON, new)
-                boarding = recent.firstOrNull { it.tMs >= now - BOARD_LAG_MS }?.let { LiftPoint(it.lat, it.lon) }
+                val same = rideEnd?.takeIf { sameRide(it) }
+                if (same == null) out += CueEvent(now, Cue.LIFT_ON, new)
+                boarding = if (same != null) same.boarding else boardedAt(now)
+                rideEnd = null
             }
             LiveState.WALKING -> when {
                 wasStill && stillAfterWalk && oldDurS >= cfg.breakMinS -> {
@@ -247,7 +306,21 @@ class LiveClassifier(private val cfg: Config = Config()) {
         state = new
     }
 
+    /** Whether the climb that just began goes on from [end]: the lift was only standing still. */
+    private fun sameRide(end: RideEnd): Boolean {
+        val p = recent.last()
+        return altNow() >= end.altM - cfg.sameRideDropM && Geo.distanceM(p.lat, p.lon, end.at.lat, end.at.lon) <= cfg.sameRideM
+    }
+
+    /** Where you last stood still before the lift took you, or a little back if you never did. */
+    private fun boardedAt(now: Long): LiftPoint? {
+        val stood = recent.lastOrNull { it.speedMps in 0.0..<cfg.stillMaxSpeedMps }
+        return (stood ?: recent.firstOrNull { it.tMs >= now - BOARD_LAG_MS })?.let { LiftPoint(it.lat, it.lon) }
+    }
+
     private companion object {
+        const val RECENT_MS = 120_000L
+        const val CLIMB_ON_S = 5
         /** About how long after boarding the climb gives a lift away. */
         const val BOARD_LAG_MS = 15_000L
     }
