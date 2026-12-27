@@ -63,6 +63,8 @@ object SkiAnalyzer {
         val offsetGridMs: Long = 60_000L,
         /** A gap before a lift longer than this is a break (lunch), not a queue. */
         val maxWaitS: Double = 30 * 60.0,
+        /** Less air than this is a hop over a bump (0.3 s = 11 cm), not a jump. */
+        val minAirS: Double = 0.3,
     )
 
     fun analyze(
@@ -84,10 +86,12 @@ object SkiAnalyzer {
             TrackPoint(fixes[i].tMs, fixes[i].lat, fixes[i].lon, alts[i], speeds[i])
         }
 
-        val legs = withWaits(legs(track, jumps, Steps(motion, cfg), cfg), cfg)
+        val real = jumps.filter { it.airtimeS >= cfg.minAirS }
+        val legs = withWaits(legs(track, real, Steps(motion, cfg), cfg), cfg)
         return SessionSummary(
             fixes.first().tMs, fixes.last().tMs, legs, track, source,
-            TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion), airs = jumps,
+            // A hop's landing spoils a turn's force as much as a jump's.
+            TurnDetector.detect(motion, track, jumps), ForceTrace.of(motion), airs = real,
             falls = WipeoutDetector.detect(motion, track, legs.filter { it.type == LegType.RUN }),
         )
     }

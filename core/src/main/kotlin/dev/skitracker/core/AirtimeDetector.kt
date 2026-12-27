@@ -9,6 +9,12 @@ import kotlin.math.sqrt
  * [Config.minAirMs]..[Config.maxAirMs] followed by a landing impact of at least
  * [Config.minLandingG] within [Config.landingWindowMs]. The impact check rejects
  * things like the phone being tossed onto a seat.
+ *
+ * Rough snow also drops below the threshold many times a second, but springs back above
+ * [Config.contactG] in between. In the air nothing pushes, so one such reading ends the stretch.
+ *
+ * This finds everything that was in the air, small hops too. What counts as a jump is up to
+ * [SkiAnalyzer.Config.minAirS], so that can change without the raw data.
  */
 class AirtimeDetector(private val cfg: Config = Config()) {
 
@@ -18,6 +24,8 @@ class AirtimeDetector(private val cfg: Config = Config()) {
         val maxAirMs: Long = 3_000,
         /** Short spikes above the freefall threshold tolerated inside one jump. */
         val glitchToleranceMs: Long = 60,
+        /** A push this strong means the skis are on the snow, however short it is. */
+        val contactG: Double = 0.9,
         val landingWindowMs: Long = 400,
         val minLandingG: Double = 1.6,
     )
@@ -49,7 +57,7 @@ class AirtimeDetector(private val cfg: Config = Config()) {
             highPeakSinceLow = 0.0
         } else if (lowStart >= 0) {
             if (g > highPeakSinceLow) highPeakSinceLow = g
-            if (tMs - lastLow > cfg.glitchToleranceMs) {
+            if (tMs - lastLow > cfg.glitchToleranceMs || g >= cfg.contactG) {
                 val dur = lastLow - lowStart
                 if (dur in cfg.minAirMs..cfg.maxAirMs && pendingLand < 0) {
                     pendingTakeoff = lowStart

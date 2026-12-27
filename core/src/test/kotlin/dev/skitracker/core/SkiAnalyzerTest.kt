@@ -65,6 +65,18 @@ class SkiAnalyzerTest {
     }
 
     /** Altitude over time from (seconds, metres per second) steps, with barometer noise. */
+    /** A quarter second over a bump is stored but isn't a jump, on days recorded earlier too. */
+    @Test
+    fun smallHopsAreNotJumps() {
+        val d = DemoData.season(1, 1_766_000_000_000L, seed = 3).first()
+        val run = SkiAnalyzer.analyze(d.gps, d.baro).runs.first { it.durationS > 60 }
+        val t = run.startMs + 20_000
+        fun jumps(vararg ms: Long) = ms.mapIndexed { i, x -> Jump(t + i * 5000, t + i * 5000 + x, 5.0) }
+        val s = SkiAnalyzer.analyze(d.gps, d.baro, jumps(220, 299, 300, 500), d.motion)
+        assertEquals(listOf(0.3, 0.5), s.jumps.map { it.airtimeS })
+        assertEquals(2, s.airs.size)
+    }
+
     private fun climbDay(vararg steps: Pair<Int, Double>, seed: Int = 1, baroOn: Boolean = true): SessionSummary {
         val rnd = java.util.Random(seed.toLong())
         val gps = ArrayList<GpsFix>(); val baro = ArrayList<PressureSample>()

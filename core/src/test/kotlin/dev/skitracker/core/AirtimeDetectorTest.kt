@@ -35,6 +35,23 @@ class AirtimeDetectorTest {
         assertEquals(0.63, j[0].airtimeS, 0.03)
     }
 
+    /** Chatter: light for 40 ms, then a hard knock, over and over. */
+    @Test
+    fun rejectsRoughSnow() {
+        val bump = arrayOf(40 to 0.3, 20 to 2.2, 40 to 0.35, 30 to 1.4)
+        val rough = Array(40) { bump[it % 4] }
+        assertEquals(0, feed(series(1000 to 1.0, *rough, 1000 to 1.0)).size)
+    }
+
+    /** The last knock before leaving the snow isn't part of the jump. */
+    @Test
+    fun countsFromTheLastPush() {
+        val j = feed(series(1000 to 1.0, 40 to 0.3, 20 to 1.8, 500 to 0.3, 60 to 6.0, 1000 to 1.0))
+        assertEquals(1, j.size)
+        assertEquals(1060, j[0].takeoffMs)
+        assertEquals(0.49, j[0].airtimeS, 0.02)
+    }
+
     @Test
     fun rejectsShortBlipAndSoftLanding() {
         assertEquals(0, feed(series(1000 to 1.0, 120 to 0.05, 80 to 3.0, 1000 to 1.0)).size)

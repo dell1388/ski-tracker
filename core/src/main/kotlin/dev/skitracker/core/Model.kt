@@ -62,7 +62,7 @@ data class SessionSummary(
     val force: ForceTrace = ForceTrace.EMPTY,
     /** Times between recordings of the same day, first to last ms. Nothing is known about them, so they count as nothing. */
     val pauses: List<LongRange> = emptyList(),
-    /** Every jump the sensors saw, also outside runs, so a stretch made a run by hand gets its jumps. */
+    /** Every jump long enough to count, also outside runs, so a stretch made a run by hand gets its jumps. */
     val airs: List<Jump> = emptyList(),
     /** The day's segments once some were set by hand (see [Edits]); null = worked out by [Timeline]. */
     val spans: List<Span>? = null,
