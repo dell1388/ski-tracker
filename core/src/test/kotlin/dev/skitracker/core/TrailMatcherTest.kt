@@ -60,6 +60,50 @@ class TrailMatcherTest {
         assertTrue(m.filterNotNull().none { t -> t.segments.any { it.name == "Decoy" } })
     }
 
+    /** A ride in metres east and north of a made-up base, wobbling as GPS does, 2 m/s. */
+    private fun ride(startMs: Long, a: Pair<Double, Double>, b: Pair<Double, Double>, rnd: java.util.Random): List<TrackPoint> {
+        val n = (kotlin.math.hypot(b.first - a.first, b.second - a.second) / 2).toInt()
+        var ex = 0.0; var ey = 0.0
+        return List(n + 1) { i ->
+            ex = ex * 0.97 + rnd.nextGaussian(); ey = ey * 0.97 + rnd.nextGaussian()
+            val f = i.toDouble() / n
+            TrackPoint(startMs + i * 1000, 45.0 + (a.second + (b.second - a.second) * f + ey) / 111_320, 10.0 + (a.first + (b.first - a.first) * f + ex) / 78_715, 1000 + f * 200, 2.0)
+        }
+    }
+
+    private fun line(id: Long, name: String?, a: Pair<Double, Double>, b: Pair<Double, Double>, eastM: Double) = Piste(
+        id, name, PisteKind.LIFT, "chair_lift", doubleArrayOf(45.0 + a.second / 111_320, 45.0 + b.second / 111_320),
+        doubleArrayOf(10.0 + (a.first + eastM) / 78_715, 10.0 + (b.first + eastM) / 78_715),
+    )
+
+    @Test
+    fun aRideIsOnOneLiftWhenTwoRunSideBySide() {
+        // Bottoms 15 m apart, nearly the same line, one going on further up. The map is some metres off.
+        val low = 0.0 to 0.0; val mid = 0.0 to 600.0; val low2 = -15.0 to 0.0; val top2 = 5.0 to 850.0
+        val rnd = java.util.Random(7)
+        val pts = ArrayList<TrackPoint>(); val legs = ArrayList<Leg>(); val want = ArrayList<String>()
+        for (k in 0 until 12) {
+            val long = k % 3 != 0
+            val r = if (long) ride(k * 1_000_000L, low2, top2, rnd) else ride(k * 1_000_000L, low, mid, rnd)
+            pts += r; want += if (long) "Long" else "Short"
+            legs += Leg(LegType.LIFT, r.first().tMs, r.last().tMs, 1000.0, 1200.0, 600.0, 2.0, 300.0, emptyList())
+        }
+        val s = SessionSummary(0, pts.last().tMs, legs, pts, AltitudeSource.GPS)
+        for (a in listOf(-8.0, 0.0, 8.0)) for (b in listOf(-8.0, 0.0, 8.0)) {
+            val m = TrailMatcher.match(s, listOf(line(1, "Short", low, mid, a), line(2, "Long", low2, top2, b)))
+            assertEquals(want, m.map { it!!.segments.single().name }, "map off by $a and $b")
+        }
+    }
+
+    @Test
+    fun aRideOnALiftTheMapLacksGetsNoName() {
+        val r = ride(0, 0.0 to 0.0, 0.0 to 600.0, java.util.Random(1))
+        val s = SessionSummary(0, r.last().tMs, listOf(Leg(LegType.LIFT, 0, r.last().tMs, 1000.0, 1200.0, 600.0, 2.0, 300.0, emptyList())), r, AltitudeSource.GPS)
+        // One begins at the same place and goes elsewhere, one is across the valley.
+        assertNull(TrailMatcher.match(s, listOf(line(1, "Other", 0.0 to 0.0, 600.0 to 100.0, 0.0), line(2, "Far", 300.0 to 0.0, 300.0 to 600.0, 0.0))).single())
+        assertEquals("Unnamed chair lift", TrailMatcher.match(s, listOf(line(3, null, 0.0 to 0.0, 0.0 to 600.0, 5.0))).single()!!.label)
+    }
+
     @Test
     fun liftsNeverMatchRunsAndFarAwayIsNull() {
         val onlyRuns = pistes().filter { it.kind == PisteKind.RUN && it.name == "Decoy" }

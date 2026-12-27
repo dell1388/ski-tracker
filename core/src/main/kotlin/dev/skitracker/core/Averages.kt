@@ -59,15 +59,18 @@ enum class PlaceSort(val label: String, val highFirst: Boolean) {
  * A run is cut up by the trails it went along, so a trail gets only its own part of a longer run.
  * The time is that of the stretch you do most: mixing in halves and quarters would make it say more
  * about where you turned off than about how fast you ski. The other passes count towards the speed.
+ *
+ * Every lift ride of the day counts once, on one lift, also a short one or one the map doesn't know:
+ * the counts add up to the day's lifts.
  */
 object Averages {
     /** Off the trail and back within this is still on it: a crossing, or a few trees. */
     const val REJOIN_MS = 30_000L
     /** Less than this on a trail is only crossing it. */
     const val MIN_TRAIL_M = 100.0
-    /** Lifts that start side by side are told apart only after a moment. */
-    const val MIN_RIDE_S = 40.0
-    /** Less than this much of your longest pass doesn't count at all. */
+    /** The name for rides on lifts the map doesn't have. */
+    const val UNMAPPED = "Lift not on the map"
+    /** Less than this much of your longest pass of a trail doesn't count at all. */
     const val CLIPPED = 0.25
     /** Passes of the same stretch differ by no more than this in height, and in where their middle is. */
     const val SLACK = 0.25
@@ -87,7 +90,13 @@ object Averages {
         for ((i, leg) in d.summary.legs.withIndex()) {
             val kind = when (leg.type) { LegType.RUN -> PisteKind.RUN; LegType.LIFT -> PisteKind.LIFT; LegType.CLIMB -> continue }
             val no = if (kind == PisteKind.RUN) ++runs else ++lifts
-            val named = trails.getOrNull(i)?.segments.orEmpty().filter { !it.name.startsWith("Unnamed") }
+            val on = trails.getOrNull(i)?.segments.orEmpty()
+            if (kind == PisteKind.LIFT) {
+                val ride = trails.getOrNull(i)?.primary ?: TrailSegment(UNMAPPED, null, leg.startMs, leg.endMs)
+                pass(d.summary, leg, kind, no, on.filter { it.name == ride.name }.ifEmpty { listOf(ride) })?.let { out += it }
+                continue
+            }
+            val named = on.filter { !it.name.startsWith("Unnamed") }
             for ((_, segs) in named.groupBy { key(it.name) }) pass(d.summary, leg, kind, no, segs)?.let { out += it }
         }
         return out
@@ -132,7 +141,7 @@ object Averages {
             }
         }
         val rode = stretches.sumOf { r -> r.last - r.first - s.pauses.sumOf { (minOf(it.last, r.last) - maxOf(it.first, r.first)).coerceAtLeast(0) } } / 1000.0
-        if (if (lift) rode < MIN_RIDE_S || dist <= 0 else dist < MIN_TRAIL_M) return null
+        if (!lift && dist < MIN_TRAIL_M) return null
         return Pass(
             kind, segs[0].name.trim(), segs[0].detail, no, stretches[0].first, if (lift) rode else moving + hidden, dist, moving, top,
             (if (lift) -height else height).coerceAtLeast(0.0), (first + last) / 2,
@@ -149,7 +158,14 @@ object Averages {
     }
 
     /** Averages over [days]. Trails of the same name at different ski areas stay apart. */
-    fun of(days: List<DayRecord>): List<PlaceAverage> = Mountains.group(days).flatMap { places(it.days, it.name) }
+    fun of(days: List<DayRecord>): List<PlaceAverage> {
+        val groups = Mountains.group(days)
+        val placed = groups.flatMap { g -> g.days.map { it.id } }.toSet()
+        // A day with rides but no run isn't at any mountain yet.
+        val rest = days.filter { it.id !in placed }.groupBy { it.area }
+        return groups.flatMap { places(it.days + rest[it.name].orEmpty(), it.name) } +
+            rest.filterKeys { a -> groups.none { it.name == a } }.flatMap { places(it.value, it.key) }
+    }
 
     fun ofDay(d: DayRecord): List<PlaceAverage> = places(listOf(d), d.area)
 
@@ -161,7 +177,7 @@ object Averages {
                 // On the flat, height says nothing about how much of it was skied.
                 val size = { r: PassRef -> if (drop >= FLAT_M) r.pass.heightM else r.pass.distanceM }
                 val longest = all.maxOf(size)
-                val counted = all.filter { size(it) >= CLIPPED * longest }.sortedBy { it.pass.startMs }
+                val counted = all.filter { it.pass.kind == PisteKind.LIFT || size(it) >= CLIPPED * longest }.sortedBy { it.pass.startMs }
                 val last = counted.last().pass
                 PlaceAverage(last.kind, last.name, last.detail, area, counted, usual(counted))
             }

@@ -99,6 +99,14 @@ internal fun SeasonAverages(s: SeasonSummary, units: Units, st: AveragesState) {
                 color = Palette.muted, fontSize = 13.sp,
             )
         }
+        val unnamed = s.days.count { it.trails == null && it.summary.legs.isNotEmpty() }
+        if (unnamed > 0) item {
+            Text(
+                if (unnamed == 1) "1 day isn't counted: it has no trail names yet. Open it once with a connection."
+                else "$unnamed days aren't counted: they have no trail names yet. Open them once with a connection.",
+                color = Palette.warn, fontSize = 13.sp,
+            )
+        }
         items(shown, key = ::keyOf) { p ->
             val k = keyOf(p)
             PlaceCard(p, units, withArea = areas.size > 1 && area == null, expanded = st.expanded == k) { st.expanded = if (st.expanded == k) null else k }
@@ -174,7 +182,8 @@ internal fun DayAverages(rec: DayRecord, units: Units) {
         for ((title, places) in listOf("Trails" to trails, "Lifts" to lifts)) {
             if (places.isEmpty()) continue
             if (places === lifts && trails.isNotEmpty()) HorizontalDivider(color = Palette.panelHi)
-            Text(title, color = Palette.muted, fontSize = 12.sp)
+            // Rides add up to the day's lifts; a run can be on several trails.
+            Text(if (places === lifts) "$title · ${lifts.sumOf { it.count }}" else title, color = Palette.muted, fontSize = 12.sp)
             for (p in if (everything) places else places.take(short)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("● ", color = mark(p), fontSize = 12.sp)

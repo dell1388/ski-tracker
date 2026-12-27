@@ -137,6 +137,18 @@ class AveragesTest {
         assertEquals(listOf("Mine"), all.map { it.name }); near(300.0, all[0].avgTimeS); assertEquals(60.0, all[0].avgWaitS)
     }
 
+    @Test fun theCountsAddUpToTheDaysLifts() {
+        // A short one, one the map doesn't have, one it has no name for, and one got off early.
+        val d = Day(0).lift { go(300, 3.0, -1.0, "Mine") }.lift { go(30, 3.0, -1.0, "Mine") }.lift { go(200, 3.0, -1.0) }
+            .lift { go(100, 1.0, -0.3, "Unnamed magic carpet lift") }.lift { go(60, 3.0, -1.0, "Mine") }.done()
+        val all = Averages.ofDay(d)
+        assertEquals(mapOf("Mine" to 3, Averages.UNMAPPED to 1, "Unnamed magic carpet lift" to 1), all.associate { it.name to it.count })
+        near(300.0, all.at("Mine").avgTimeS)
+        assertEquals(all.map { it.name to it.count }, Averages.of(listOf(d)).map { it.name to it.count }, "a day without a run is in the season too")
+        val next = Day(90_000_000).run { go(100, 10.0, 2.0, "T") }.lift { go(300, 3.0, -1.0, "Mine") }.done()
+        assertEquals(4, Averages.of(listOf(d, next)).at("Mine").count)
+    }
+
     @Test fun aDriveJoinedToTheFirstLiftIsNotTheLift() {
         val d = Day(0).lift { go(600, 12.0, -0.2); go(300, 3.0, -1.0, "L") }.done()
         near(300.0, Averages.ofDay(d).at("L").avgTimeS)
@@ -205,6 +217,7 @@ class AveragesTest {
         val pistes = Overpass.parse(DemoData.season(5, 1_766_757_600_000L)[0].pistesJson)
         val before = Averages.passes(d).count { it.kind == lift }
         val after = Averages.passes(DayRecord(d.id, e, TrailMatcher.match(e, pistes), d.area))
+        assertEquals(e.liftCount, after.count { it.kind == lift })
         assertEquals(before - 1, after.count { it.kind == lift }); assertTrue(after.none { it.kind == lift && it.startMs == ride.startMs })
     }
 }

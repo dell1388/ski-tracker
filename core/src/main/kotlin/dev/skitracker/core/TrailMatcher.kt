@@ -2,7 +2,7 @@ package dev.skitracker.core
 
 import kotlin.math.cos
 import kotlin.math.floor
-import kotlin.math.sqrt
+import kotlin.math.hypot
 
 /** A stretch of one leg spent on one named trail or lift. */
 data class TrailSegment(
@@ -31,9 +31,12 @@ data class LegTrails(val segments: List<TrailSegment>, val coverage: Double) {
 /**
  * Snaps runs to OSM downhill pistes and lifts to aerialways.
  *
- * Every track point of a leg is matched to the nearest piste segment of the right kind within
- * [Config.maxRunDistM] / [Config.maxLiftDistM]. The per-point labels are mode-filtered, then
- * runs of the same piste shorter than [Config.minSegmentPoints] are merged into a neighbour.
+ * Every track point of a run is matched to the nearest piste within [Config.maxRunDistM]. The
+ * per-point labels are mode-filtered, then runs of the same piste shorter than
+ * [Config.minSegmentPoints] are merged into a neighbour.
+ *
+ * A lift leg is one ride on one lift, so the ride as a whole picks it: two lifts can run side by
+ * side, closer together than the map and GPS are exact, and point by point a ride would be on both.
  */
 object TrailMatcher {
 
@@ -42,6 +45,8 @@ object TrailMatcher {
         val maxLiftDistM: Double = 60.0,
         /** Unnamed pistes count as this much farther away, so a named route wins a tie. */
         val unnamedPenaltyM: Double = 10.0,
+        /** A lift is a match if this much of the ride is along it, or the ride covers this much of the lift. */
+        val minLiftShare: Double = 0.5,
         val smoothHalfWindow: Int = 3,
         val minSegmentPoints: Int = 10,
         val cellM: Double = 100.0,
@@ -52,18 +57,16 @@ object TrailMatcher {
         if (pistes.isEmpty() || summary.track.isEmpty()) return summary.legs.map { null }
         val proj = Projection(summary.track.first().lat, summary.track.first().lon)
         val runIndex = SegmentIndex(pistes.filter { it.kind == PisteKind.RUN }, proj, cfg.cellM)
-        val liftIndex = SegmentIndex(pistes.filter { it.kind == PisteKind.LIFT }, proj, cfg.cellM)
+        val lifts = pistes.filter { it.kind == PisteKind.LIFT }.groupBy { it.name?.trim()?.lowercase() ?: "#${it.id}" }.values.map { LiftLine(it, proj) }
 
         return summary.legs.map { leg ->
             val pts = summary.track.filter { it.tMs in leg.startMs..leg.endMs }
             if (pts.isEmpty()) return@map null
-            val isRun = leg.type == LegType.RUN
-            val index = if (isRun) runIndex else liftIndex
-            val maxD = if (isRun) cfg.maxRunDistM else cfg.maxLiftDistM
-
+            // Climbs on foot along a lift get its name too, as before.
+            if (leg.type != LegType.RUN) return@map ride(pts, proj, lifts, cfg)
             val labels = IntArray(pts.size) { i ->
                 val (x, y) = proj.xy(pts[i].lat, pts[i].lon)
-                index.nearest(x, y, maxD, cfg.unnamedPenaltyM)
+                runIndex.nearest(x, y, cfg.maxRunDistM, cfg.unnamedPenaltyM)
             }
             val smooth = modeFilter(labels, cfg.smoothHalfWindow)
             mergeShort(smooth, cfg.minSegmentPoints)
@@ -74,7 +77,7 @@ object TrailMatcher {
                 if (i == smooth.size || smooth[i] != smooth[s]) {
                     val p = smooth[s]
                     if (p >= 0) {
-                        val piste = index.pistes[p]
+                        val piste = runIndex.pistes[p]
                         val name = piste.name ?: unnamed(piste)
                         val last = segs.lastOrNull()
                         if (last != null && last.name == name && last.endMs >= pts[s].tMs - 2_000) {
@@ -91,9 +94,58 @@ object TrailMatcher {
         }
     }
 
+    /** The one lift that fits the ride best along its whole length and at both ends. */
+    private fun ride(pts: List<TrackPoint>, proj: Projection, lifts: List<LiftLine>, cfg: Config): LegTrails? {
+        // Even steps along the way, so standing in one place has no say.
+        val at = ArrayList<Pair<Double, Double>>()
+        val ms = ArrayList<Long>()
+        for (p in pts) {
+            val q = proj.xy(p.lat, p.lon)
+            if (at.isEmpty() || hypot(q.first - at.last().first, q.second - at.last().second) >= STEP_M) { at += q; ms += p.tMs }
+        }
+        var best: LegTrails? = null
+        var bestCost = Double.MAX_VALUE
+        for (l in lifts) {
+            val d = DoubleArray(at.size) { l.distM(at[it].first, at[it].second) }
+            val near = d.indices.filter { d[it] <= cfg.maxLiftDistM }
+            if (near.isEmpty()) continue
+            val share = near.size.toDouble() / d.size
+            if (share < cfg.minLiftShare && near.size * STEP_M < cfg.minLiftShare * l.lengthM) continue
+            // Being far off is only so bad, or a drive to the lift would decide which lift it was.
+            val off = d.sumOf { minOf(it, 2 * cfg.maxLiftDistM) } / d.size
+            val a = at[near.first()]; val b = at[near.last()]
+            val cost = off + l.endsM(a, b, cfg.maxLiftDistM) + if (l.name == null) cfg.unnamedPenaltyM else 0.0
+            if (cost < bestCost) {
+                bestCost = cost
+                // All of it when all is along the lift; pts past the last step are within a step of it.
+                val end = if (near.last() == at.size - 1) pts.last().tMs else ms[near.last()]
+                best = LegTrails(listOf(TrailSegment(l.name ?: unnamed(l.first), l.first.detail, ms[near.first()], end)), share)
+            }
+        }
+        return best
+    }
+
+    private const val STEP_M = 5.0
+
+    /** One lift, whatever number of ways it's drawn as. */
+    private class LiftLine(ways: List<Piste>, proj: Projection) {
+        val first = ways.first()
+        val name = first.name
+        private val lines = ways.map { w -> List(w.lats.size) { proj.xy(w.lats[it], w.lons[it]) } }
+        val lengthM = lines.sumOf { l -> l.zipWithNext().sumOf { (p, q) -> hypot(q.first - p.first, q.second - p.second) } }
+
+        fun distM(x: Double, y: Double) = lines.minOf { l -> (1 until l.size).minOf { segDist(x, y, l[it - 1].first, l[it - 1].second, l[it].first, l[it].second) } }
+
+        /** How far a ride from [a] to [b] began and ended from the lift's own ends, each at most [cap]. */
+        fun endsM(a: Pair<Double, Double>, b: Pair<Double, Double>, cap: Double): Double {
+            val ends = lines.flatMap { listOf(it.first(), it.last()) }
+            return listOf(a, b).sumOf { p -> minOf(cap, ends.minOf { hypot(it.first - p.first, it.second - p.second) }) }
+        }
+    }
+
     private fun unnamed(p: Piste): String = when (p.kind) {
         PisteKind.RUN -> "Unnamed ${p.detail ?: ""} run".replace("  ", " ")
-        PisteKind.LIFT -> "Unnamed ${p.detail?.replace('_', ' ') ?: ""} lift".replace("  ", " ")
+        PisteKind.LIFT -> "Unnamed ${p.detail?.removeSuffix("_lift")?.replace('_', ' ') ?: ""} lift".replace("  ", " ")
     }
 
     private fun modeFilter(x: IntArray, half: Int): IntArray = IntArray(x.size) { i ->
@@ -184,13 +236,12 @@ object TrailMatcher {
             }
             return best
         }
+    }
 
-        private fun segDist(px: Double, py: Double, ax: Double, ay: Double, bx: Double, by: Double): Double {
-            val vx = bx - ax; val vy = by - ay
-            val len2 = vx * vx + vy * vy
-            val t = if (len2 == 0.0) 0.0 else (((px - ax) * vx + (py - ay) * vy) / len2).coerceIn(0.0, 1.0)
-            val dx = px - (ax + t * vx); val dy = py - (ay + t * vy)
-            return sqrt(dx * dx + dy * dy)
-        }
+    private fun segDist(px: Double, py: Double, ax: Double, ay: Double, bx: Double, by: Double): Double {
+        val vx = bx - ax; val vy = by - ay
+        val len2 = vx * vx + vy * vy
+        val t = if (len2 == 0.0) 0.0 else (((px - ax) * vx + (py - ay) * vy) / len2).coerceIn(0.0, 1.0)
+        return hypot(px - (ax + t * vx), py - (ay + t * vy))
     }
 }
