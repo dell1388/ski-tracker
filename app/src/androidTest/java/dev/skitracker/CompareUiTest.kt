@@ -68,7 +68,7 @@ class CompareUiTest {
         rule.onNodeWithTag("share name").performTextReplacement("Ben  <b>"); shot("03-send")
         rule.onNodeWithText("Send").performClick()
         rule.waitUntil(30_000) { File(ctx.cacheDir, "exports").listFiles().orEmpty().any { it.name.endsWith(".frostbyte") } }
-        Thread.sleep(3000); raw("04-share-sheet"); ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(1500)
+        Thread.sleep(9000); raw("04-share-sheet"); ui.performGlobalAction(android.accessibilityservice.AccessibilityService.GLOBAL_ACTION_BACK); Thread.sleep(1500)
         val f = File(ctx.cacheDir, "exports").listFiles()!!.first { it.name.endsWith(".frostbyte") }
         val back = f.inputStream().use { SharedDay.read(it, "x") }
         log("sent ${f.name}, ${f.length() / 1000} kB, from '${back.name}'")

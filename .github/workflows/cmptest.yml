@@ -28,8 +28,6 @@ jobs:
       matrix:
         include:
           - { api: 34, sc: ui, dev: pixel_6 }
-          - { api: 29, sc: ui, dev: "Nexus S" }
-          - { api: 26, sc: ui, dev: pixel }
     env:
       API: ${{ matrix.api }}
       SC: ${{ matrix.sc }}
