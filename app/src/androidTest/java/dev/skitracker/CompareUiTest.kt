@@ -77,6 +77,7 @@ class CompareUiTest {
     @Test fun b_openAndCompare() {
         val before = ids(); val season = before.sumOf { SessionStore.record(ctx, it).summary.totalVerticalM }
         val o = java.io.ByteArrayOutputStream(); val sam = friend(); SharedDay.write(o, sam, "Sam", true)
+        File(ctx.getExternalFilesDir(null), "sam.frostbyte").writeBytes(o.toByteArray())
         send(file(o.toByteArray(), "sam.frostbyte")); wait("Sam's ski day"); shot("10-open")
         assertTrue("not kept before the tap", FriendStore.list(ctx).isEmpty())
         rule.onNodeWithText("Add and compare").performClick(); wait("Line up by"); wait("Vertical"); Thread.sleep(6000); shot("11-compare")
