@@ -95,7 +95,9 @@ class CompareUiTest {
         rule.onNodeWithTag("compare altitude").performTouchInput { pinch(Offset(width * .45f, centerY), Offset(width * .2f, centerY), Offset(width * .55f, centerY), Offset(width * .8f, centerY), 300) }
         rule.waitForIdle(); assertTrue(rule.onAllNodesWithText("Full view").fetchSemanticsNodes().isNotEmpty()); shot("15-zoomed")
         scroll("pick run 1"); shot("16-runs"); rule.onNodeWithTag("pick run 2").performClick(); rule.waitForIdle(); shot("17-pick")
-        rule.onAllNodesWithText("Run 2", substring = true).onLast().performClick(); rule.waitForIdle(); shot("18-picked")
+        rule.onAllNodes(hasText("Run 14 ", substring = true) and hasAnyAncestor(isPopup()))[0].performScrollTo().performClick(); rule.waitForIdle(); shot("18-picked")
+        assertEquals("menu closed", 0, rule.onAllNodes(isPopup()).fetchSemanticsNodes().size)
+        rule.onNodeWithTag("pick run 2", useUnmergedTree = true).assert(hasAnyDescendant(hasText("Run 14", substring = true)))
         scroll("compare profile"); shot("19-profile")
         page().performScrollToNode(hasText("Where the two runs went")); Thread.sleep(4000); shot("20-run-map")
         // Survives the page being made again.
