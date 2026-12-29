@@ -1,0 +1,59 @@
+name: cmptest
+on:
+  push:
+    branches: [compare-test]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+      - run: |
+          ./gradlew :app:assembleDebug :app:assembleDebugAndroidTest > gradle.log 2>&1 || { grep -E '^e:|wrong|BUILD' gradle.log; tail -30 gradle.log; exit 1; }
+          grep -E '^w:.*(Compare|Friend)' gradle.log || true
+          mkdir -p kit; cp app/build/outputs/apk/debug/app-debug.apk kit/debug.apk; cp app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk kit/test.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: kit, path: kit, retention-days: 1 }
+  emu:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { api: 34, sc: ui, dev: pixel_6 }
+          - { api: 29, sc: ui, dev: "Nexus S" }
+          - { api: 26, sc: ui, dev: pixel }
+    env:
+      API: ${{ matrix.api }}
+      SC: ${{ matrix.sc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: kit, path: kit }
+      - name: Emulator
+        run: |
+          cp kit/*.apk .; mkdir -p pics
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/share/swift /usr/local/lib/node_modules
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          export ANDROID_AVD_HOME="$HOME/avd"; mkdir -p "$ANDROID_AVD_HOME"
+          IMG="system-images;android-$API;google_apis;x86_64"; [ $API = 26 ] && IMG="system-images;android-26;google_apis;x86"
+          yes | sdkmanager --install emulator platform-tools "$IMG" > /dev/null
+          echo no | avdmanager create avd -n t -k "$IMG" -d "${{ matrix.dev }}" || echo no | avdmanager create avd -n t -k "$IMG"
+          nohup emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 3072 > emu.log 2>&1 &
+          sleep 15; tail -3 emu.log; pgrep -f qemu-system || exit 1
+          case $SC in day) bash ci/daytest.sh ;; ui) bash ci/uitest.sh ;; *) bash ci/rawtest.sh ;; esac
+      - name: Pictures
+        if: always() && matrix.sc == 'ui'
+        run: |
+          mkdir -p /tmp/out && cp -r pics/. /tmp/out/ && cd /tmp/out && git init -q -b compare-pics-$SC-$API && git add -A
+          git -c user.name=ci -c user.email=ci@localhost commit -qm "Throwaway: screenshots"
+          git push -q -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" compare-pics-$SC-$API
