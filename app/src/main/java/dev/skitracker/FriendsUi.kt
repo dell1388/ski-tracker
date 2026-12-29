@@ -80,7 +80,11 @@ internal fun SendDialog(d: DayRecord, demo: Boolean, onClose: () -> Unit) {
                     if (uri == null) { sayFailed(ctx, "Couldn't make the file"); return@launch }
                     val send = Intent(Intent.ACTION_SEND).setType("application/octet-stream").putExtra(Intent.EXTRA_STREAM, uri)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    ctx.startActivity(Intent.createChooser(send, "Send this day to a friend"))
+                    // Frostbyte takes such files too, but not from itself.
+                    ctx.startActivity(
+                        Intent.createChooser(send, "Send this day to a friend")
+                            .putExtra(Intent.EXTRA_EXCLUDE_COMPONENTS, arrayOf(android.content.ComponentName(ctx, MainActivity::class.java))),
+                    )
                     onClose()
                 }
             }) { Text(if (busy) "Working…" else "Send") }

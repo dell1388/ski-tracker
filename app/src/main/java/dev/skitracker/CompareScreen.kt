@@ -345,7 +345,7 @@ private fun AtTheSameTime(a: Side, b: Side, units: Units, at: Float?, ta: Long?,
             Text(
                 if (t == null) "  ${s.name}" else if (p == null) "  Not skiing ${if (t < s.s.startMs) "yet" else "any more"}"
                 else "  ${doing(s.s, spans, s.day.trails, t)} · ${units.speed(p.speedMps)} · ${units.alt(p.altM)}",
-                fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
             )
         }
     }
