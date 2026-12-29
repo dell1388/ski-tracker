@@ -38,6 +38,7 @@ import dev.skitracker.core.Insights
 import dev.skitracker.core.LegType
 import dev.skitracker.core.RunQuery
 import dev.skitracker.core.SessionSummary
+import dev.skitracker.core.SharedDay
 import dev.skitracker.core.TrailMatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -53,16 +54,17 @@ private sealed interface TrailState {
 @Composable
 internal fun DetailScreen(
     id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int? = null, onEdit: () -> Unit = {},
+    onCompare: () -> Unit = {},
     /** Today's stats so far, for the recording page; [liveHeader] then takes the place of the title. */
     live: SessionSummary? = null, liveHeader: (@Composable () -> Unit)? = null,
 ) {
     val ctx = LocalContext.current
-    CompositionLocalProvider(LocalDayZone provides SessionStore.zone(ctx, id)) { Detail(id, units, onBack, onDeleted, initialRun, onEdit, live, liveHeader) }
+    CompositionLocalProvider(LocalDayZone provides SessionStore.zone(ctx, id)) { Detail(id, units, onBack, onDeleted, initialRun, onEdit, onCompare, live, liveHeader) }
 }
 
 @Composable
 private fun Detail(
-    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int?, onEdit: () -> Unit,
+    id: String, units: Units, onBack: () -> Unit, onDeleted: () -> Unit, initialRun: Int?, onEdit: () -> Unit, onCompare: () -> Unit,
     live: SessionSummary?, liveHeader: (@Composable () -> Unit)?,
 ) {
     val zone = LocalDayZone.current
@@ -74,6 +76,7 @@ private fun Detail(
     var attempt by remember(id) { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf(false) }
     var sharing by remember(id) { mutableStateOf(false) }
+    var sending by remember(id) { mutableStateOf(false) }
 
     LaunchedEffect(id, attempt, live) {
         val d = withContext(Dispatchers.IO) { if (live != null) PisteRepo.day(ctx, id, live) else PisteRepo.day(ctx, id) }
@@ -165,6 +168,12 @@ private fun Detail(
                 Text(if (SessionStore.edits(ctx, id).isEmpty()) "Edit segments" else "Edit segments (edited)")
             }
         }
+        if (!growing && SharedDay.hasSkiing(s)) item {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(onClick = onCompare, modifier = Modifier.weight(1f)) { Text("Compare") }
+                OutlinedButton(onClick = { sending = true }, modifier = Modifier.weight(1f)) { Text("Send to a friend") }
+            }
+        }
         item { ConditionsCard(cond, condFailed, units, onRetry = { condAttempt++ }) }
         item { TimeSplit(remember(s) { dev.skitracker.core.Timeline.totals(dev.skitracker.core.Timeline.of(s)) }) }
         item { Highlights(highlights) }
@@ -240,7 +249,7 @@ private fun Detail(
                         ctx.startActivity(Intent.createChooser(send, "Export GPX"))
                     }
                 }) { Text("Export GPX") }
-                OutlinedButton(onClick = { sharing = true }) { Text("Share") }
+                OutlinedButton(onClick = { sharing = true }) { Text("Picture") }
                 if (!growing) OutlinedButton(onClick = { confirmDelete = true }) { Text("Delete") }
             }
         }
@@ -281,6 +290,8 @@ private fun Detail(
     }
 
     if (sharing) ShareDialog(s, rec.area, units, onClose = { sharing = false })
+
+    if (sending) SendDialog(rec, SessionStore.isDemo(ctx, id), onClose = { sending = false })
 
     if (confirmDelete) {
         AlertDialog(

@@ -66,6 +66,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import dev.skitracker.core.Cue
@@ -86,6 +87,8 @@ class MainActivity : ComponentActivity() {
         Cloud.refresh(this)
         applicationContext.let { Thread({ RawCopy.rescan(it); PisteRepo.prefetchLifts(it) }, "ski-open").start() }
         handleSignIn(intent)
+        // Not again when Android brings the page back by itself, or from the list of recent apps.
+        if (savedInstanceState == null && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0) handleFile(intent)
         setContent { SkiTheme { App() } }
     }
 
@@ -104,6 +107,17 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleSignIn(intent)
+        handleFile(intent)
+    }
+
+    /** A friend's day opened from, or shared by, another app. Read and shown first, kept only on a tap. */
+    private fun handleFile(intent: Intent) {
+        val uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data?.takeIf { !Cloud.isRedirect(it) && it.scheme != "dev.skitracker" }
+            Intent.ACTION_SEND -> IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, android.net.Uri::class.java)
+            else -> null
+        } ?: return
+        FriendStore.asked.value = uri
     }
 
     private fun handleSignIn(intent: Intent?) {
@@ -136,6 +150,25 @@ private fun App() {
     // Refresh lists when a recording ends, a sync restores days, or demo days change.
     LaunchedEffect(live.recording, cloud.lastSyncMs, dataVersion) { if (!live.recording) listVersion++ }
 
+    // The two days on the compare page; one of them empty means it still has to be picked.
+    var comparing by rememberSaveable { mutableStateOf(false) }
+    var first by rememberSaveable { mutableStateOf<String?>(null) }
+    var second by rememberSaveable { mutableStateOf<String?>(null) }
+    var friendsTab by rememberSaveable { mutableStateOf(false) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    fun compare(a: String?, b: String?) { first = a; second = b; comparing = true }
+    fun compareWith(f: dev.skitracker.core.FriendDay) {
+        scope.launch { compare(withContext(Dispatchers.IO) { DayRef.matching(ctx, f) }, DayRef.friend(f.day.id)) }
+    }
+    val asked by FriendStore.asked.collectAsStateWithLifecycle()
+    asked?.let { uri ->
+        OpenFileDialog(uri, units, onClose = { FriendStore.asked.value = null }, onKept = { f ->
+            FriendStore.asked.value = null
+            editId = null; openId = null; openRunNo = null; tab = Tab.DAYS; friendsTab = true; listVersion++
+            compareWith(f)
+        })
+    }
+
     editId?.let { id ->
         // The whole screen, without the tabs.
         EditScreen(id, units, onDone = { editId = null; openRunNo = null; listVersion++ })
@@ -149,7 +182,7 @@ private fun App() {
                 Tab.entries.forEach { t ->
                     NavigationBarItem(
                         selected = tab == t,
-                        onClick = { tab = t; openId = null; openRunNo = null },
+                        onClick = { tab = t; openId = null; openRunNo = null; comparing = false },
                         icon = {
                             Icon(
                                 when (t) {
@@ -170,12 +203,15 @@ private fun App() {
         Box(Modifier.fillMaxSize().padding(inner).padding(horizontal = 16.dp, vertical = 12.dp)) {
             val id = openId
             when {
+                comparing -> CompareScreen(first, second, units, onPick = { a, ref -> if (a) first = ref else second = ref }, onBack = { comparing = false })
                 id != null -> {
                     BackHandler { openId = null }
-                    DetailScreen(id, units, onBack = { openId = null; openRunNo = null }, onDeleted = { openId = null; openRunNo = null; listVersion++ }, initialRun = openRunNo, onEdit = { editId = id })
+                    DetailScreen(id, units, onBack = { openId = null; openRunNo = null }, onDeleted = { openId = null; openRunNo = null; listVersion++ }, initialRun = openRunNo, onEdit = { editId = id }, onCompare = { compare(DayRef.own(id), null) })
                 }
                 tab == Tab.RECORD -> if (live.recording) LiveScreen(live, units) else RecordTab(units, listVersion, onOpen = { openId = it })
-                tab == Tab.DAYS -> Column { DaysTab(units, listVersion, onOpen = { openId = it }) }
+                tab == Tab.DAYS -> Column {
+                    DaysTab(units, listVersion, friendsTab, onFriends = { friendsTab = it }, onOpen = { openId = it }, onOpenFile = { FriendStore.asked.value = it }, onFriend = { compareWith(it) })
+                }
                 tab == Tab.SEASON -> Column { SeasonScreen(units, onBack = null, onOpenDay = { openId = it }, runs = seasonRuns, onOpenRun = { d, n -> openRunNo = n; openId = d }) }
                 tab == Tab.SETTINGS -> SettingsTab(units, onUnits = { units = it })
             }
@@ -408,8 +444,18 @@ private fun Notice(title: String, text: String, buttons: (@Composable () -> Unit
 // ---- days --------------------------------------------------------------------------------
 
 @Composable
-private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
+private fun DaysTab(
+    units: Units, version: Int, friends: Boolean, onFriends: (Boolean) -> Unit, onOpen: (String) -> Unit,
+    onOpenFile: (android.net.Uri) -> Unit, onFriend: (dev.skitracker.core.FriendDay) -> Unit,
+) {
     val ctx = LocalContext.current
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Days", fontSize = 24.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+        FilterChip(selected = !friends, onClick = { onFriends(false) }, label = { Text("Yours") })
+        FilterChip(selected = friends, onClick = { onFriends(true) }, label = { Text("Friends") })
+    }
+    Spacer(Modifier.height(10.dp))
+    if (friends) { FriendsList(units, version, onOpenFile, onFriend); return }
     // Newest first, each shown as soon as it's there.
     val sessions by produceState<List<DayRecord>?>(null, version) {
         withContext(Dispatchers.IO) {
@@ -421,8 +467,6 @@ private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
             value = out
         }
     }
-    Text("Days", fontSize = 24.sp, fontWeight = FontWeight.Bold)
-    Spacer(Modifier.height(10.dp))
     val list = sessions
     when {
         list == null -> Text("Loading…", color = Palette.muted)
@@ -437,7 +481,7 @@ private fun DaysTab(units: Units, version: Int, onOpen: (String) -> Unit) {
 }
 
 @Composable
-private fun DayCard(d: DayRecord, units: Units, demo: Boolean = false, onClick: () -> Unit) {
+internal fun DayCard(d: DayRecord, units: Units, demo: Boolean = false, onClick: () -> Unit) {
     val s = d.summary
     Card(Modifier.fillMaxWidth().clickable(onClick = onClick)) {
         Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {

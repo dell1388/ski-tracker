@@ -59,7 +59,7 @@ fun ChartCard(title: String, subtitle: String? = null, content: @Composable () -
     }
 }
 
-private fun DrawScope.label(text: String, x: Float, y: Float, color: Color = Palette.muted, sizeSp: Float = 11f, bold: Boolean = false, center: Boolean = true) {
+internal fun DrawScope.label(text: String, x: Float, y: Float, color: Color = Palette.muted, sizeSp: Float = 11f, bold: Boolean = false, center: Boolean = true) {
     val p = Paint().apply {
         isAntiAlias = true
         this.color = color.toArgb()
@@ -260,14 +260,14 @@ fun SpeedSpread(s: SessionSummary, units: Units) {
 }
 
 /** The next round number up, for the top of a scale. */
-private fun roundUp(v: Double): Double {
+internal fun roundUp(v: Double): Double {
     var ten = 1e-3
     while (ten * 10 < v) ten *= 10
     return listOf(1, 2, 3, 4, 5, 6, 8, 10).first { it * ten >= v || it == 10 } * ten
 }
 
 /** 0.5, 1 or 12: no more decimals than needed. */
-private fun plain(v: Double): String = String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
+internal fun plain(v: Double): String = String.format(java.util.Locale.US, "%.2f", v).trimEnd('0').trimEnd('.')
 
 @Composable
 fun VerticalByHour(s: SessionSummary, units: Units) {

@@ -209,7 +209,7 @@ private val lineCache = LruCache<Int, Pair<SessionSummary, Map<Leg, MapLine>>>(3
  * Each run's line at 5 points a second: every GPS fix, with the curve between fixes filled in
  * from the motion sensors ([dev.skitracker.core.TrackFill]). Drawing only; stats use the fixes.
  */
-private fun downhillLines(ctx: Context, id: String?, s: SessionSummary): Map<Leg, MapLine> {
+internal fun downhillLines(ctx: Context, id: String?, s: SessionSummary): Map<Leg, MapLine> {
     val motion = id?.let { runCatching { SessionStore.motion(ctx, it) }.getOrNull() } ?: emptyList()
     val mt = LongArray(motion.size) { motion[it].tMs }
     fun at(t: Long) = mt.binarySearch(t).let { if (it < 0) -it - 1 else it }
