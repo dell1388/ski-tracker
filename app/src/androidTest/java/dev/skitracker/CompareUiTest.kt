@@ -62,7 +62,7 @@ class CompareUiTest {
         SessionStore.addDemoSeason(ctx, 3); DataEvents.changed()
         tab("Days"); val t = SessionStore.title(SessionStore.load(ctx, ids().first()).startMs); wait(t); shot("01-days")
         rule.onAllNodesWithText(t, substring = true)[0].performClick(); wait("Top speed")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasAnyDescendant(hasText("Send to a friend"))); shot("02-day")
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Send to a friend")); shot("02-day")
         rule.onNodeWithText("Send to a friend").performClick(); wait("Your name")
         rule.onNodeWithTag("share name").performTextReplacement("Ben  <b>"); shot("03-send")
         rule.onNodeWithText("Send").performClick()
@@ -80,12 +80,12 @@ class CompareUiTest {
         send(file(o.toByteArray(), "sam.frostbyte")); wait("Sam's ski day"); shot("10-open")
         assertTrue("not kept before the tap", FriendStore.list(ctx).isEmpty())
         rule.onNodeWithText("Add and compare").performClick(); wait("Line up by"); wait("Vertical"); Thread.sleep(6000); shot("11-compare")
-        rule.onAllNodesWithText("You")[0].assertExists()
+        rule.onAllNodesWithText("  You", substring = true)[0].assertExists()
         val u = Units.fromPrefs(ctx); val mine = SessionStore.load(ctx, ids().first())
-        rule.onNode(hasTestTag("numbers")).assert(hasAnyDescendant(hasText(u.alt(mine.totalVerticalM))) and hasAnyDescendant(hasText(u.alt(sam.summary.totalVerticalM))))
+        rule.onNodeWithTag("numbers", useUnmergedTree = true).assert(hasAnyDescendant(hasText(u.alt(mine.totalVerticalM))) and hasAnyDescendant(hasText(u.alt(sam.summary.totalVerticalM))))
         assertEquals("days untouched", before, ids()); assertEquals(season, ids().sumOf { SessionStore.record(ctx, it).summary.totalVerticalM }, 0.001)
         scroll("compare map"); Thread.sleep(8000); shot("12-map")
-        page().performScrollToNode(hasAnyDescendant(hasTestTag("compare slider")))
+        scroll("compare slider")
         rule.onNodeWithTag("compare slider").performTouchInput { click(Offset(width * 0.4f, centerY)) }; shot("13-slider")
         rule.onNodeWithText("Drag to see", substring = true).assertDoesNotExist()
         for ((i, x) in listOf("compare vertical", "compare altitude", "compare speed", "compare time at speed").withIndex()) { scroll(x); shot("14-$i") }
@@ -97,7 +97,7 @@ class CompareUiTest {
         scroll("compare profile"); shot("19-profile")
         page().performScrollToNode(hasText("Where the two runs went")); Thread.sleep(4000); shot("20-run-map")
         // Survives the page being made again.
-        rule.activityRule.scenario.recreate(); wait("Line up by"); rule.onAllNodesWithText("Sam")[0].assertExists()
+        rule.activityRule.scenario.recreate(); wait("Line up by"); rule.onAllNodesWithText("Sam", substring = true)[0].assertExists()
         page().performScrollToNode(hasText("From first lift")); rule.onNodeWithText("From first lift").performClick()
         scroll("compare vertical"); shot("21-from-start")
         rule.onAllNodesWithText("+0:00").fetchSemanticsNodes()
@@ -128,11 +128,11 @@ class CompareUiTest {
     @Test fun e_twoOwnDays() {
         tab("Days"); tab("Yours"); val t = SessionStore.title(SessionStore.load(ctx, ids().first()).startMs); wait(t)
         rule.onAllNodesWithText(t, substring = true)[0].performClick(); wait("Top speed")
-        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasAnyDescendant(hasText("Compare"))); rule.onNodeWithText("Compare").performClick()
+        rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Compare")); rule.onNodeWithText("Compare").performClick()
         wait("Your days"); shot("50-picker")
         val other = SessionStore.title(SessionStore.load(ctx, ids()[1]).startMs); wait(other); rule.onAllNodesWithText(other, substring = true)[0].performClick()
         wait("Line up by"); Thread.sleep(5000); shot("51-own"); rule.onNode(hasText("From first lift") and isSelected()).assertExists()
-        rule.onAllNodesWithText("Change")[1].performClick(); wait("Compare with"); rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; wait("Line up by")
+        rule.onAllNodesWithText("Change", substring = true)[1].performClick(); wait("Compare with"); rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; wait("Line up by")
         rule.onNodeWithText("← Back").performClick(); wait("Top speed"); shot("52-back-on-day")
     }
 
