@@ -96,9 +96,10 @@ internal fun OpenFileDialog(uri: Uri, units: Units, onKept: (FriendDay) -> Unit,
     var got by remember(uri) { mutableStateOf<FriendStore.Incoming?>(null) }
     var bad by remember(uri) { mutableStateOf<String?>(null) }
     LaunchedEffect(uri) {
-        withContext(Dispatchers.IO) {
-            try { got = FriendStore.check(ctx, uri) } catch (e: Exception) { bad = (e as? SharedDay.Bad)?.message ?: "The file couldn't be read." } catch (e: OutOfMemoryError) { bad = "The file is too big for this phone." }
+        val r = withContext(Dispatchers.IO) {
+            try { Result.success(FriendStore.check(ctx, uri)) } catch (e: Exception) { Result.failure(e) } catch (e: OutOfMemoryError) { Result.failure(SharedDay.Bad("The file is too big for this phone.")) }
         }
+        r.onSuccess { got = it }.onFailure { bad = (it as? SharedDay.Bad)?.message ?: "The file couldn't be read." }
     }
     val f = got?.friend
     AlertDialog(
