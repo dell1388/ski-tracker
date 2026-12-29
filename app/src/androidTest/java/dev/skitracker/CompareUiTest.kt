@@ -32,6 +32,7 @@ class CompareUiTest {
     private fun log(s: String) = Log.i("CMPTEST", s)
     private fun wait(what: String) = try { rule.waitUntil(60_000) { rule.onAllNodesWithText(what, substring = true).fetchSemanticsNodes().isNotEmpty() } } catch (e: Throwable) {
         log("waited for '$what'"); runCatching { rule.onAllNodes(isRoot()).printToLog("CMPTEST") }; runCatching { raw("99-stuck-${what.filter { it.isLetterOrDigit() }.take(10)}") }; throw e }
+    private fun open() { rule.waitUntil(60_000) { rule.onAllNodesWithTag("comparison").fetchSemanticsNodes().isNotEmpty() }; rule.waitForIdle() }
     private fun page() = rule.onNodeWithTag("comparison")
     private fun ids() = SessionStore.list(ctx)
 
@@ -80,7 +81,7 @@ class CompareUiTest {
         File(ctx.getExternalFilesDir(null), "sam.frostbyte").writeBytes(o.toByteArray())
         send(file(o.toByteArray(), "sam.frostbyte")); wait("Sam's ski day"); shot("10-open")
         assertTrue("not kept before the tap", FriendStore.list(ctx).isEmpty())
-        rule.onNodeWithText("Add and compare").performClick(); wait("Line up by"); wait("Vertical"); Thread.sleep(6000); shot("11-compare")
+        rule.onNodeWithText("Add and compare").performClick(); open(); Thread.sleep(6000); shot("11-compare")
         rule.onAllNodesWithText("  You", substring = true)[0].assertExists()
         val u = Units.fromPrefs(ctx); val mine = SessionStore.load(ctx, ids().first())
         rule.onNodeWithTag("numbers", useUnmergedTree = true).assert(hasAnyDescendant(hasText(u.alt(mine.totalVerticalM))) and hasAnyDescendant(hasText(u.alt(sam.summary.totalVerticalM))))
@@ -98,8 +99,8 @@ class CompareUiTest {
         scroll("compare profile"); shot("19-profile")
         page().performScrollToNode(hasText("Where the two runs went")); Thread.sleep(4000); shot("20-run-map")
         // Survives the page being made again.
-        rule.activityRule.scenario.recreate(); wait("Line up by"); rule.onAllNodesWithText("Sam", substring = true)[0].assertExists()
-        page().performScrollToNode(hasText("From first lift")); rule.onNodeWithText("From first lift").performClick()
+        rule.activityRule.scenario.recreate(); open(); rule.onAllNodesWithText("Sam", substring = true)[0].assertExists()
+        page().performScrollToNode(hasAnyDescendant(hasText("From first lift")) or hasText("From first lift")); rule.onNodeWithText("From first lift").performClick()
         scroll("compare vertical"); shot("21-from-start")
         rule.onAllNodesWithText("+0:00").fetchSemanticsNodes()
     }
@@ -108,9 +109,9 @@ class CompareUiTest {
         tab("Days"); tab("Friends"); wait("Sam"); shot("30-friends")
         // Sent again: takes the place of the first. Through Share this time.
         val o = java.io.ByteArrayOutputStream(); SharedDay.write(o, friend(), "Sam", true)
-        send(file(o.toByteArray(), "again.frostbyte"), Intent.ACTION_SEND); wait("Sam's ski day"); rule.onNodeWithText("Add and compare").performClick(); wait("Line up by")
+        send(file(o.toByteArray(), "again.frostbyte"), Intent.ACTION_SEND); wait("Sam's ski day"); rule.onNodeWithText("Add and compare").performClick(); open()
         assertEquals(1, FriendStore.list(ctx).size)
-        rule.onNodeWithText("← Back").performClick(); wait("Open a file"); rule.onAllNodesWithText("Sam")[0].performClick(); wait("Line up by")
+        page().performScrollToIndex(0); rule.onNodeWithText("← Back").performClick(); wait("Open a file"); rule.onAllNodesWithText("Sam")[0].performClick(); open()
         rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; wait("Open a file")
         rule.onNodeWithText("Remove").performClick(); wait("Remove Sam"); rule.onAllNodesWithText("Remove").onLast().performClick(); wait("No friends' days yet"); shot("31-empty")
         assertTrue(FriendStore.list(ctx).isEmpty()); assertEquals(3, ids().size)
@@ -132,16 +133,16 @@ class CompareUiTest {
         rule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText("Compare")); rule.onNodeWithText("Compare").performClick()
         wait("Your days"); shot("50-picker")
         val other = SessionStore.title(SessionStore.load(ctx, ids()[1]).startMs); wait(other); rule.onAllNodesWithText(other, substring = true)[0].performClick()
-        wait("Line up by"); Thread.sleep(5000); shot("51-own"); rule.onNode(hasText("From first lift") and isSelected()).assertExists()
-        rule.onAllNodesWithText("Change", substring = true)[1].performClick(); wait("Compare with"); rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; wait("Line up by")
-        rule.onNodeWithText("← Back").performClick(); wait("Top speed"); shot("52-back-on-day")
+        open(); Thread.sleep(5000); shot("51-own"); page().performScrollToNode(hasAnyDescendant(hasText("From first lift")) or hasText("From first lift")); rule.onNode(hasText("From first lift") and isSelected()).assertExists(); page().performScrollToIndex(0)
+        rule.onAllNodesWithText("Change", substring = true)[1].performClick(); wait("Compare with"); rule.activity.runOnUiThread { rule.activity.onBackPressedDispatcher.onBackPressed() }; open()
+        page().performScrollToIndex(0); rule.onNodeWithText("← Back").performClick(); wait("Top speed"); shot("52-back-on-day")
     }
 
     @Test fun f_bigDays() {
         val o = java.io.ByteArrayOutputStream(); val big = friend(5, days = 9, dense = true); var a = System.nanoTime(); SharedDay.write(o, big, "Big", true); log("big: ${big.summary.track.size} points, ${o.size() / 1000} kB, written in ${(System.nanoTime() - a) / 1_000_000} ms")
         a = System.nanoTime(); send(file(o.toByteArray(), "big.frostbyte")); wait("Big's ski day"); log("checked in ${(System.nanoTime() - a) / 1_000_000} ms")
         rule.onNodeWithText("Add and compare").performClick(); wait("Compare with"); shot("60-pick-yours")
-        a = System.nanoTime(); rule.onAllNodesWithText("demo", substring = true)[1].performClick(); wait("Line up by"); log("compare page in ${(System.nanoTime() - a) / 1_000_000} ms")
+        a = System.nanoTime(); rule.onAllNodesWithText("demo", substring = true)[1].performClick(); open(); log("compare page in ${(System.nanoTime() - a) / 1_000_000} ms")
         for (x in listOf("compare map", "compare vertical", "compare altitude", "compare speed", "compare time at speed", "pick run 1", "compare profile")) scroll(x)
         val rt = Runtime.getRuntime(); log("memory ${(rt.totalMemory() - rt.freeMemory()) / 1_000_000} of ${rt.maxMemory() / 1_000_000} MB")
         shot("61-big")
