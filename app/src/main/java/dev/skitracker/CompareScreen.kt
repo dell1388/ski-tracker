@@ -527,7 +527,6 @@ private fun linesOf(ctx: Context, s: Side) = Lines(
 private fun CompareMap(title: String, a: Side, b: Side, only: Pair<Leg, Leg>?, ta: Long?, tb: Long?) {
     val ctx = LocalContext.current
     val tilesOn = remember { Settings.mapTiles(ctx) }
-    val slopeOn = remember { Settings.slopeShading(ctx) }
     val tileVersion by Tiles.version.collectAsState()
     val lines by produceState<Pair<Lines, Lines>?>(null, a, b) { value = withContext(Dispatchers.Default) { linesOf(ctx, a) to linesOf(ctx, b) } }
     // What to fit: all of both days' runs and lifts, or the two runs.
@@ -559,11 +558,14 @@ private fun CompareMap(title: String, a: Side, b: Side, only: Pair<Leg, Leg>?, t
             val eff = fit[0] + zoomBy
             val c = center ?: middle
             val cx = Mercator.x(c.second, eff); val cy = Mercator.y(c.first, eff)
-            if (tilesOn) drawTiles(ctx, c, eff, slopeOn)
+            // Quiet, and without the steepness colours, which would hide the second one's.
+            if (tilesOn) drawTiles(ctx, c, eff, slope = false, gray = true)
             fun draw(l: MapLine, color: Color, width: Float) = line(l, eff, cx, cy, color, width)
             lines?.let { (p, q) ->
                 if (only == null) for (l in p.lifts + q.lifts) draw(l, Palette.muted.copy(alpha = 0.5f), 1.dp.toPx())
                 fun runs(x: Lines, leg: Leg?) = if (leg == null) x.runs.values else listOfNotNull(x.runs[leg])
+                for (l in runs(q, only?.second)) draw(l, Palette.bg, 7.dp.toPx())
+                for (l in runs(p, only?.first)) draw(l, Palette.bg, 4.5.dp.toPx())
                 for (l in runs(q, only?.second)) draw(l, TWO, 5.dp.toPx())
                 for (l in runs(p, only?.first)) draw(l, ONE, 2.5.dp.toPx())
             }
