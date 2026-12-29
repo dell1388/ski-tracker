@@ -14,6 +14,10 @@ object Settings {
     fun setRawLog(ctx: Context, on: Boolean) =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(RAW_LOG, on).apply()
 
+    /** The name on days sent to friends, as last typed. */
+    fun shareName(ctx: Context): String = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("share_name", "") ?: ""
+    fun setShareName(ctx: Context, name: String) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("share_name", name).apply()
+
     /** Sound cues for state changes while recording. Tones by default. */
     fun audio(ctx: Context): AudioMode =
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(AUDIO, null)

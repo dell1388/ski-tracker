@@ -43,7 +43,7 @@ import java.io.File
 // ---- replay -------------------------------------------------------------------------------
 
 /** What the skier was doing at [t]: "Run 3 · Schoolmarm", "Peru Express", "Lift line", "Walking"… */
-private fun doing(s: SessionSummary, spans: List<dev.skitracker.core.Span>, trails: List<LegTrails?>?, t: Long): String {
+internal fun doing(s: SessionSummary, spans: List<dev.skitracker.core.Span>, trails: List<LegTrails?>?, t: Long): String {
     var run = 0
     for ((i, leg) in s.legs.withIndex()) {
         if (leg.type == LegType.RUN) run++

@@ -43,6 +43,20 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="dev.skitracker" android:host="auth" />
             </intent-filter>
+            <!-- A friend's day (.frostbyte) tapped in a message or file app. Those apps don't know the
+                 ending, so it comes as a file of no known kind; anything else is turned down on opening. -->
+            <intent-filter android:label="@string/open_friend_day">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
+            <!-- The same through Share, for apps that only offer that. -->
+            <intent-filter android:label="@string/open_friend_day">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="application/octet-stream" />
+            </intent-filter>
         </activity>
 
         <service
