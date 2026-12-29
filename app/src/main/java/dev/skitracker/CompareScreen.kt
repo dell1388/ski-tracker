@@ -326,8 +326,8 @@ private fun Numbers(a: Side, b: Side, units: Units) {
             }
             for (l in lines) Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(l.label, Modifier.weight(1.1f), color = Palette.muted, fontSize = 14.sp)
-                Text(l.a, Modifier.weight(1f), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = if (l.better > 0) FontWeight.Bold else FontWeight.Normal)
-                Text(l.b, Modifier.weight(1f), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = if (l.better < 0) FontWeight.Bold else FontWeight.Normal)
+                Text(l.a, Modifier.weight(1f), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = if (l.better > 0) FontWeight.Bold else FontWeight.Normal, color = if (l.better > 0) Color.White else Color.Unspecified)
+                Text(l.b, Modifier.weight(1f), textAlign = TextAlign.End, fontSize = 15.sp, fontWeight = if (l.better < 0) FontWeight.Bold else FontWeight.Normal, color = if (l.better < 0) Color.White else Color.Unspecified)
             }
         }
     }
